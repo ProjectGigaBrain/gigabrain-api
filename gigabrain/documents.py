@@ -1,6 +1,7 @@
 """Text of the files the PO attaches in the chat (the minutes of a meeting, business rules...).
 
 Accepted: .txt, .md, .csv, .json (read as they are), .docx (the text of its paragraphs) and
+.xml (the text of its elements, one per line) and
 .pdf (the text of its pages, with pypdf). A scanned PDF has no text to read: it comes back
 empty and the API says so.
 """
@@ -13,7 +14,7 @@ import zipfile
 from xml.etree import ElementTree
 
 TEXT_EXTENSIONS = (".txt", ".md", ".csv", ".json")
-EXTENSIONS = (*TEXT_EXTENSIONS, ".docx", ".pdf")
+EXTENSIONS = (*TEXT_EXTENSIONS, ".docx", ".xml", ".pdf")
 MAX_FILE_BYTES = 10 * 1024 * 1024  # the same limit the web app shows
 MAX_FILES = 5
 
@@ -31,6 +32,24 @@ def _docx(data: bytes) -> str:
     w = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
     paragraphs = ["".join(t.text or "" for t in p.iter(f"{w}t")) for p in ElementTree.fromstring(xml).iter(f"{w}p")]
     return "\n".join(p for p in paragraphs if p.strip())
+
+
+def _xml(data: bytes) -> str:
+    """The text of a generic XML file: each element with text becomes a line "tag: text"."""
+    # The standard parser expands entities: refuse DTDs outright (entity-expansion bombs).
+    if re.search(rb"<!(DOCTYPE|ENTITY)", data, re.IGNORECASE):
+        raise DocumentError("XML with a DOCTYPE/ENTITY declaration is not accepted")
+    try:
+        root = ElementTree.fromstring(data)
+    except ElementTree.ParseError as exc:
+        raise DocumentError("not a valid XML file") from exc
+    lines = []
+    for element in root.iter():
+        text = " ".join((element.text or "").split())
+        if text:
+            tag = element.tag.rsplit("}", 1)[-1]  # drop the namespace
+            lines.append(f"{tag}: {text}")
+    return "\n".join(lines)
 
 
 def _pdf(data: bytes) -> str:
@@ -54,6 +73,8 @@ def text_of(name: str, data: bytes) -> str:
         raise DocumentError(f"{name}: larger than {MAX_FILE_BYTES // (1024 * 1024)} MB")
     if extension == ".docx":
         text = _docx(data)
+    elif extension == ".xml":
+        text = _xml(data)
     elif extension == ".pdf":
         text = _pdf(data)
     else:
