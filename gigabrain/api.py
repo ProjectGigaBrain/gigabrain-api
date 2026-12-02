@@ -340,7 +340,7 @@ def create_app(data_folder: str, create_provider: Callable[..., object], origins
                 except documents.DocumentError as exc:
                     raise HTTPException(422, str(exc)) from exc
                 if not content:
-                    raise HTTPException(422, f"{upload.filename}: no text could be read (a scanned PDF?).")
+                    raise HTTPException(422, f"{upload.filename}: no text could be read (a scanned PDF, or an XML with no text?).")
                 files.append((upload.filename or "file", content))
             text = documents.with_attachments(text, files)
             request.state.attachments = files  # (name, text) of each file: the memory keeps them too
@@ -422,7 +422,7 @@ def create_app(data_folder: str, create_provider: Callable[..., object], origins
               }}})
     async def send_message(project_id: str, conversation_id: str, request: Request, x_llm_key: str | None = Header(None)) -> dict:
         """The PO sends a message: JSON {"text": ...} or a form with "text" and up to 5 "files"
-        (.txt, .md, .csv, .json, .docx, .pdf), whose text goes to the Twin with the message.
+        (.txt, .md, .csv, .json, .docx, .xml, .pdf), whose text goes to the Twin with the message.
         It may take from a few seconds to ~1 minute: the Twin may consult the Leader and the experts.
         Writing "approved" approves every pending draft."""
         text = await read_message(request)
