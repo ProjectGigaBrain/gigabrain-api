@@ -420,15 +420,28 @@ def validation_of(db: Database, requirement_id: str, *, engine=None) -> dict | N
 # --------------------------------------------------------------------------
 
 
-def pending_drafts(db: Database, conversation_id: str | None) -> set[str]:
-    """The drafts (D1, D2...) the PO has not decided on, by the last board of the conversation."""
+def _last_board(db: Database, conversation_id: str | None) -> list[dict]:
+    """The drafts of the last board of the conversation, as the PO saw them."""
     if not conversation_id:
-        return set()
+        return []
     row = db.con.execute("SELECT content FROM event WHERE kind = 'draft_board' AND conversation_id = ? ORDER BY id DESC LIMIT 1",
                          (conversation_id,)).fetchone()
-    if not row:
-        return set()
-    return {d["draft_id"] for d in json.loads(row[0]).get("drafts") or [] if d.get("status") == "pending" and d.get("draft_id")}
+    return (json.loads(row[0]).get("drafts") or []) if row else []
+
+
+def pending_drafts(db: Database, conversation_id: str | None) -> set[str]:
+    """The drafts (D1, D2...) the PO has not decided on, by the last board of the conversation."""
+    return {d["draft_id"] for d in _last_board(db, conversation_id) if d.get("status") == "pending" and d.get("draft_id")}
+
+
+def saved_drafts(db: Database, conversation_id: str | None) -> dict[str, str]:
+    """The drafts the PO approved, and the requirement each one became: {"D1": "R1"}.
+
+    Approving saves a link to D1 as a link to R1 (`Council.approve`), so the Critic reads it the same
+    way. Without this, a link to an approved draft is reported as a made-up id, and the Twin deletes it.
+    """
+    return {d["draft_id"]: d["saved_as"] for d in _last_board(db, conversation_id)
+            if d.get("status") == "approved" and d.get("draft_id") and d.get("saved_as")}
 
 
 class RepositoryTraceability:

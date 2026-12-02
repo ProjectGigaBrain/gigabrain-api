@@ -153,6 +153,23 @@ class TestIdsOfTheSameProposal(Flow):
         found = self.draft_link("D2", board=[{"draft_id": "D2", "status": "rejected"}], revises=None)
         self.assertEqual([f.severity for f in found], [Severity.MAJOR])
 
+    def test_a_link_to_a_draft_the_po_approved_is_a_link_to_the_requirement_it_became(self):
+        # D1 approved is R1, and approving saves a link to D1 as one to R1: it is not a made-up id.
+        council = self.council()
+        council._put({"title": "Login with email and password",
+                      "statement": "The system shall require an email and a password at login."}, "chat", [])
+        self.assertEqual(council.approve()["saved"][0]["requirement_id"], "R1")
+        self.assertEqual(host.saved_drafts(council.ctx.db, council.ctx.conversation_id), {"D1": "R1"})
+
+        critic = council.ctx.critic
+        candidates, sources = critic._proposal_artifacts([{
+            "title": "Block login", "statement": "The system shall block the login after 5 failed attempts.",
+            "links": [{"kind": "depends_on", "target": "D1"}]}])
+        self.assertEqual([(l.kind, l.target) for l in candidates[0].links], [("depends_on", "R1")])
+        report = critic.engine.validate(host.Envelope(artifacts=candidates, sources=sources), focus={c.id for c in candidates},
+                                        document_level=False)
+        self.assertEqual([f for f in report.all_findings() if f.check_id == "grounding.links_resolvable"], [])
+
     def test_a_link_to_a_draft_that_was_never_there_is_a_defect(self):
         self.assertEqual([f.severity for f in self.draft_link("D7", board=None, revises=None)], [Severity.MAJOR])
         self.assertEqual([f.severity for f in self.draft_link("D7", board=[{"draft_id": "D1", "status": "pending"}], revises=None)], [Severity.MAJOR])
