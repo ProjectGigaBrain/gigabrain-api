@@ -79,7 +79,7 @@ FOR_THE_TWIN = (
 # writes as if all of it had been applied ("D1 updated") and, before this note existed, the part that passed was lost.
 KEPT_IF_ASKING = (
     "\n\nPassed validation: {passed}. If you ask the PO instead of proposing again, these stay as proposed "
-    "and nothing else does: in \"message_to_po\" say only about them that they were changed, and never say "
+    "and nothing else does: in \"message_to_po\" say only about them that they were changed or added, and never say "
     "that another requirement was changed, added or fixed."
 )
 
@@ -209,7 +209,8 @@ class Critic(Agent):
 
     def _proposal_artifacts(self, requirements: list[dict]) -> tuple[list[Artifact], list]:
         evidence, sources = host.conversation_evidence(self.ctx.db, self.ctx.conversation_id)
-        ids = host.proposal_ids(self.ctx.db, requirements)
+        # D1 already approved is the requirement it became; D1 revised in this proposal is the item that revises it.
+        ids = {**host.saved_drafts(self.ctx.db, self.ctx.conversation_id), **host.proposal_ids(self.ctx.db, requirements)}
         return [host.artifact_from_requirement(host.with_run_links(r, ids), f"P{i}", evidence=evidence)
                 for i, r in enumerate(requirements, start=1)], sources
 
@@ -217,8 +218,11 @@ class Critic(Agent):
         """Gate of the Twin's proposal, before the PO sees it.
 
         `rework(data)` gives the Twin a message and returns its new decision
-        without announcing it. If the Twin answers a returned proposal by asking
-        the PO or consulting the experts, that is its decision and it stands.
+        without announcing it. If the Twin answers a returned proposal by
+        consulting the experts, or by asking the PO when no part of it passed,
+        that is its decision and it stands. If it asks the PO when only part
+        passed, the part that passed stays proposed, with the Twin's question,
+        and the rest is left out (`validation.left_out`).
         """
         latest = [decision]  # what the Twin last decided, whatever happens to validation after that
         try:
