@@ -166,6 +166,9 @@ In this conversation, items of "already_saved" whose id starts with D are drafts
 not approved yet. When the utterance changes one of them (another value, a new restriction, a
 correction), do not draft a new requirement: return the whole corrected requirement with
 "replaces": "D<n>".
+"topics_in_use" are the topics that already have an expert. When the utterance is about one of them, use that topic
+exactly as written (a TV, a phone or a desktop are all about the platforms the system runs on); give a new topic only
+for a subject none of them covers.
 """
 
 # "Plain LLM" baseline: a minimal request, without the Twin's rules and without the council.
@@ -212,6 +215,23 @@ Answer with a single JSON object:
 {{"requirement": {{ ...requirement structure..., "topic": "..." }}}}
 """
 
+# When the vote changes the class of a draft, the card of the old class no longer applies (an NFR is not a
+# story) and the new one was never written: a real run saved every reclassified NFR without a constraint card.
+CARD_PROMPT = """\
+You are the Digital Twin of GigaBrain. A requirement was reclassified and needs the card of its new class.
+- FR: a user story, {"story": {"role": "who benefits", "goal": "what they want", "benefit": "why"}}.
+- NFR: a constraint card, {"constraint": {"quality": "the quality constrained (e.g. portability)",
+  "scope": "what it applies to", "measure": "how it is checked, with the number or the condition"}}.
+Use only what the statement and the utterances say: do not invent a number. When there is no number, the measure
+is the condition that can be checked (e.g. "the system runs on a desktop browser and on no other platform").
+LANGUAGE: write in the language given in "language". Never translate.
+
+Answer with a single JSON object with only the card of the given class.
+"""
+
+# The motive of a vote the expert agreed with, written by the code, in the language of the meeting.
+AGREED = {"en": "the expert agreed with the draft", "pt": "o especialista concordou com o rascunho"}
+
 # Added to DECIDE_PROMPT only when the Critic sends its report (the prompt above is left as it is).
 GUIDANCE_NOTE = """
 You also receive "validation": the Critic's report on this draft taken together with the
@@ -252,6 +272,10 @@ Rules:
 - One decision can make several requirements obsolete: one change per requirement.
 - Only ids of "repository" may be "target" or "by". At most one change per target.
 - An open conflict that this meeting settles: supersede the losing requirement.
+- A pending draft of this meeting that only says that something will no longer exist or be done ("the system shall
+  not be available for Android nor for TVs") is not a requirement: it is the decision itself. Withdraw the
+  requirements it is about AND withdraw that draft. Keep a draft that states what the system does instead ("the
+  system shall run only on a desktop browser"): it may supersede what it replaces.
 - When nothing changes, answer an empty list.
 LANGUAGE: write "statement" and "reason" in the language given in "language". Never translate.
 
@@ -366,10 +390,11 @@ class DigitalTwin(Agent):
     # ------------------------------------------------------------------ meeting in batch
 
     def draft(self, project: dict, utterance_index: int, already_saved: list[dict], next_index: int,
-              note: str | None = None) -> list[dict]:
+              note: str | None = None, topics: list[str] | None = None) -> list[dict]:
         """Read ONE utterance of the meeting (with the previous ones as context) and return its drafts.
 
         `note` is added to the prompt (DRAFTS_NOTE in a conversation); the evaluation sends none.
+        `topics`: the topics that already have an expert (a conversation only), so that the Twin reuses them.
         """
         turns = project["turns"]
         utterance = turns[utterance_index]
@@ -380,6 +405,7 @@ class DigitalTwin(Agent):
             "context": [line(t) for t in turns[max(0, utterance_index - CONTEXT_UTTERANCES):utterance_index]],
             "utterance": line(utterance),
             "already_saved": already_saved[-SAVED_IN_PROMPT:],
+            **({"topics_in_use": topics} if topics else {}),
         })}])
         drafts = []
         for raw in (answer.get("requirements") or []):
@@ -438,6 +464,21 @@ class DigitalTwin(Agent):
         self.send(TWIN, "reconciliation", {"changes": changes})
         return changes
 
+    def card(self, requirement: dict, utterances: dict[str, str], language: str = "en") -> dict:
+        """The card of a reclassified requirement: {"story": ...} for an FR, {"constraint": ...} for an NFR.
+
+        Empty when the model gave nothing usable: the requirement is saved without it, as before."""
+        nfr = requirement["class"] == "NFR"
+        answer = self.call_llm("twin_card", CARD_PROMPT, [{"role": "user", "content": as_json({
+            "language": language, "class": requirement["class"], "statement": requirement["statement"],
+            "story": requirement.get("story"), "utterances": utterances,
+        })}])
+        key, fields = ("constraint", requirement_format.CONSTRAINT_FIELDS) if nfr else ("story", requirement_format.STORY_FIELDS)
+        card = answer.get(key)
+        if not isinstance(card, dict) or not all(str(card.get(k) or "").strip() for k in fields):
+            return {}
+        return {key: {k: str(card[k]).strip() for k in fields}, ("story" if nfr else "constraint"): None}
+
     def decide(self, draft: dict, recommendation: dict, utterances: dict[str, str], language: str = "en",
                guidance: dict | None = None) -> dict:
         """Final vote: save (as is or fixed) or discard the draft.
@@ -448,7 +489,7 @@ class DigitalTwin(Agent):
         guided = bool(guidance) and not guidance.get("passed", True)
         if recommendation["action"] == "keep" and not recommendation.get("links") and not guided:
             decision = {"save": True, "statement": draft["statement"], "class": draft["class"], "subtype": draft["subtype"],
-                        "links": [], "motive": "the expert agreed with the draft"}
+                        "links": [], "motive": AGREED.get(language, AGREED["en"])}
         else:
             payload = {
                 "language": language,
@@ -469,6 +510,9 @@ class DigitalTwin(Agent):
                 "links": [l for l in (answer.get("links") or []) if isinstance(l, dict) and l.get("target")],
                 "motive": answer.get("motive", ""),
             }
+            if decision["save"] and decision["class"] != draft["class"]:
+                decision.update(self.card({**draft, "statement": decision["statement"], "class": cls}, utterances, language))
+        decision["subtype"] = requirement_format.subtype_code(decision["subtype"]) if decision["class"] == "NFR" else None
         self.send(TWIN, "decision", {
             "draft": draft["index"], "save": decision["save"], "recommendation": recommendation["action"],
             "text": ("save: " if decision["save"] else "discard: ") + decision["motive"],

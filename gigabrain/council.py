@@ -178,7 +178,7 @@ class Council:
     def board(self) -> list[dict]:
         """Every draft of the conversation, as the PO sees it."""
         return [{**d["requirement"], "draft_id": d["draft_id"], "status": d["status"], "origin": d["origin"],
-                 "saved_as": d.get("saved_as"), "sources": d.get("sources", []),
+                 "saved_as": d.get("saved_as"), "sources": d.get("sources", []), "note": d.get("note"),
                  "quality": requirement_format.check(d["requirement"])} for d in self.drafts]
 
     def _draft(self, draft_id: str | None) -> dict | None:
@@ -335,7 +335,8 @@ class Council:
             if transcript.leads_the_meeting(turn["speaker"]):  # the analyst only leads; it is context
                 continue
             _record(self.ctx, SYSTEM, TWIN, "utterance", {"turn": turn["id"], "speaker": turn["speaker"], "text": turn["text"]})
-            for draft in self.twin.draft(project, i, self._known(), len(self.drafts), DRAFTS_NOTE):
+            topics = [e["topic"] for e in self.ctx.db.list_experts() if e["id"] != "quality"]
+            for draft in self.twin.draft(project, i, self._known(), len(self.drafts), DRAFTS_NOTE, topics):
                 cited = {t: utterances[t] for t in draft["turns"] if t in utterances}
                 if critic:  # gate of the Twin: the five item competencies of its draft
                     draft = critic.gate_draft(self.twin, draft, project)
@@ -350,7 +351,8 @@ class Council:
                     discarded += 1
                     continue
                 requirement = {**requirement_format.normalize({**draft, "statement": final["statement"], "class": final["class"],
-                                                               "subtype": final["subtype"]}),
+                                                               "subtype": final["subtype"],
+                                                               **{k: final[k] for k in ("story", "constraint") if k in final}}),
                                "topics": [draft["topic"]], "turns": draft["turns"], "links": final.get("links") or [],
                                "reason": final.get("motive") or "drafted from the meeting"}
                 if guidance:
@@ -420,6 +422,15 @@ class Council:
                 out["changed"].append(by)
                 out["count"] += 1
                 continue
+            # The meeting read as a whole decides what happens to the target. A draft that, read one utterance at a
+            # time, had already linked itself as its replacement lets go of it: two drafts acting on one requirement
+            # left the second one rejected at approval, with no word to the PO (08/12/2026).
+            for other in self.drafts:
+                links = other["requirement"].get("links") or []
+                if other["status"] == "pending" and any(l.get("kind") == "supersedes" and l.get("target") == target for l in links):
+                    other["requirement"]["links"] = [l for l in links if not (l.get("kind") == "supersedes" and l.get("target") == target)]
+                    if other["draft_id"] not in out["changed"]:
+                        out["changed"].append(other["draft_id"])
             req = self.ctx.db.get_requirement(target)
             if change["action"] == "revise":
                 requirement = {**reconcile.revised_content(self.ctx, self.twin, target, change, utterances, code),
@@ -464,17 +475,28 @@ class Council:
         saved_as = {d["draft_id"]: d["saved_as"] for d in self.drafts if d.get("saved_as")}
         resolve = lambda ref: saved_as.get(ref) if isinstance(ref, str) and ref.startswith("D") else ref
         saved = []
+        retired_by: dict[str, str] = {}  # requirement -> what retired it in this approval
         for draft in chosen:
             proposed = draft["requirement"]
             if proposed.get("change"):  # withdraw or supersede a saved requirement
                 change = {**proposed["change"], "by": resolve(proposed["change"].get("by"))}
                 outcome = reconcile.apply(self.ctx, self.twin, change, {}, self.twin.language, "po (explicit approval)",
                                           [{"kind": "conversation", "ref": self.ctx.conversation_id}])
-                draft["status"] = "approved" if outcome else "rejected"
                 if not outcome:
-                    draft["note"] = f"{change['target']} could not be changed (it no longer holds)"
+                    # Nothing to change: the requirement no longer holds. If this same approval retired it, what the
+                    # PO approved happened; otherwise the PO is told why, instead of a bare "rejected".
+                    target = change["target"]
+                    if target in retired_by:
+                        draft["status"], draft["saved_as"] = "approved", target
+                        draft["note"] = phrase("change_already_done", self.twin.language, target=target, by=retired_by[target])
+                    else:
+                        status = (self.ctx.db.get_requirement(target) or {}).get("status", "?")
+                        draft["status"] = "rejected"
+                        draft["note"] = phrase("change_not_applied", self.twin.language, target=target, status=status)
                     continue
-                draft["saved_as"] = change["target"]
+                if outcome["action"] in ("withdraw", "supersede"):
+                    retired_by[change["target"]] = draft["draft_id"]
+                draft["status"], draft["saved_as"] = "approved", change["target"]
                 saved.append({"requirement_id": change["target"], "version": None, "change": outcome["action"],
                               "under_review": outcome["under_review"], "links": []})
                 continue
@@ -490,6 +512,9 @@ class Council:
                                                   reason=proposed.get("reason"), links=links, sources=sources)
             draft["status"], draft["saved_as"] = "approved", result["requirement_id"]
             saved_as[draft["draft_id"]] = result["requirement_id"]
+            for link in links:
+                if link.get("kind") == "supersedes":
+                    retired_by[link["target"]] = result["requirement_id"]
             _record(self.ctx, TWIN, REPOSITORY, "requirement_saved", {**result, "draft_id": draft["draft_id"],
                                                                       "decided_by": "po (explicit approval)"})
             for rid in result["under_review"]:

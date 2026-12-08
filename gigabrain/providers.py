@@ -426,6 +426,16 @@ class SimulatedProvider:
             "motive": f"followed the recommendation ({rec['action']}): {rec.get('motive', '')}",
         }
 
+    def _twin_card(self, messages: list[dict]) -> dict:
+        """The card of a reclassified requirement, from its statement."""
+        data = _last(messages)
+        statement = data["statement"]
+        if data["class"] == "NFR":
+            _, subtype = _classify(statement)
+            return {"constraint": {"quality": NFR_QUALITY.get(subtype or "OT", "quality"), "scope": "the whole system",
+                                   "measure": _lower_first(statement)}}
+        return {"story": {"role": "user", "goal": _lower_first(statement.rstrip(".")), "benefit": "the need raised in the meeting is met"}}
+
     # Leader ------------------------------------------------------------------------------
 
     def _leader_decompose(self, messages: list[dict]) -> dict:

@@ -360,6 +360,10 @@ def _artifact_in_run(ctx: CheckContext, target: str) -> Artifact | None:
 @item_check(
     id="grounding.duplicate_claim",
     dimension=Dimension.CORRECTNESS,
+    # The check compares words, and a repetition in other words is the one an expert is there to see: its message says
+    # that few shared words do not make a requirement new. Before, it suggested keeping the draft, and a real run kept
+    # "responsive for TVs" next to "the layout adapted to the counter TV" (23% shared words) against the expert,
+    # citing it (08/12/2026).
     severity=Severity.MAJOR,
     description="A requirement said to repeat another one really looks like it.",
     weight=1.5,
@@ -384,8 +388,9 @@ def duplicate_claim(artifact: Artifact, ctx: CheckContext) -> Iterable[Finding]:
                 locator=f"links[{index}]",
                 excerpt=f"{artifact.headline()[:80]} // {target.headline()[:80]}",
                 message=(
-                    f"The artefact is said to repeat {link.target}, but the two share little "
-                    f"(similarity {score:.0%}, minimum {threshold:.0%})."
+                    f"The artefact is said to repeat {link.target}, but the two share few words "
+                    f"(similarity {score:.0%}, minimum {threshold:.0%}). Few shared words do not show it is new: "
+                    f"the same requirement is often said in other words."
                 ),
-                suggestion="Check which requirement it repeats, or keep it: it may be a new requirement.",
+                suggestion=f"Compare the meaning with {link.target}: discard it if it says the same, keep it only if it adds something.",
             )

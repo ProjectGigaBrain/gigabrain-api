@@ -58,6 +58,8 @@ SHAPES = {
     "twin_reconcile": {"changes": [{"action": _Needed(str), "target": _Needed(str), "by": _Nullable(str),
                                     "statement": _Nullable(str), "reason": str, "turns": [str]}]},
     "twin_decide": {"save": bool, "statement": str, "class": str, "subtype": _Nullable(str), "links": [_LINK], "motive": str},
+    "twin_card": {"story": _Nullable({"role": str, "goal": str, "benefit": str}),
+                  "constraint": _Nullable({"quality": str, "scope": str, "measure": str})},
     "plain_llm": {"requirements": [{"text": _Needed(str), "class": str, "subtype": _Nullable(str), "turns": [str]}]},
     "leader_decompose": {"subqueries": [{"expert_id": _Nullable(str), "topic": _Needed(str), "description": str, "question": _Needed(str)}]},
     "leader_consolidate": {"summary": str, "conflicts": [str], "questions_for_po": [str], "related_requirements": [str]},

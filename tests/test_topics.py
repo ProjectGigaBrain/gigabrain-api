@@ -1,0 +1,71 @@
+"""One expert per topic, whatever form the topic comes in.
+
+A real run (08/12/2026) created "plataforma", "plataformas" and "tv" in one conversation about the platforms the
+system runs on.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import unittest
+
+from gigabrain.agents.leader import Leader, _topic_key
+from gigabrain.council import Council, open_context
+from gigabrain.providers import SimulatedProvider
+
+
+class TempContext(unittest.TestCase):
+    def context(self, provider=None):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        ctx = open_context(os.path.join(tmp.name, "data"), provider or SimulatedProvider(), validation=False)
+        self.addCleanup(ctx.db.close)
+        return ctx
+
+
+class TestTopicKey(unittest.TestCase):
+    def test_singular_plural_and_accents_are_one_topic(self):
+        for a, b in [("plataforma", "plataformas"), ("notificação", "Notificações"), ("payment", "payments"),
+                     ("TV", "TVs"), ("address", "addresses"), ("category", "categories"), ("relatório", "relatórios")]:
+            self.assertEqual(_topic_key(a), _topic_key(b), (a, b))
+
+    def test_different_topics_stay_apart(self):
+        self.assertNotEqual(_topic_key("pagamento"), _topic_key("página"))
+        self.assertNotEqual(_topic_key("status"), _topic_key("stat"))
+
+
+class TestLeader(TempContext):
+    def test_a_topic_in_another_form_goes_to_the_expert_that_exists(self):
+        ctx = self.context()
+        leader = Leader(ctx)
+        first = leader._get_or_create({"topic": "plataformas"})
+        again = leader._get_or_create({"topic": "plataforma"})
+        self.assertEqual(again.id, first.id)
+        self.assertEqual([e["id"] for e in ctx.db.list_experts()], ["plataformas"])
+
+
+class RecordsDraftPayload(SimulatedProvider):
+    def __init__(self):
+        super().__init__()
+        self.payloads = []
+
+    def _twin_draft(self, messages):
+        self.payloads.append(json.loads(messages[-1]["content"]))
+        return super()._twin_draft(messages)
+
+
+class TestDraftTopics(TempContext):
+    def test_the_twin_drafting_a_meeting_in_a_conversation_sees_the_topics_in_use(self):
+        provider = RecordsDraftPayload()
+        council = Council(self.context(provider))
+        council.start()
+        council.hear_meeting("Cliente: O sistema deve sair para celulares Android.")
+        council.hear_meeting("Cliente: O sistema deve ser responsivo para TVs.")
+        self.assertNotIn("topics_in_use", provider.payloads[0])  # no expert yet
+        self.assertTrue(provider.payloads[-1]["topics_in_use"])
+
+
+if __name__ == "__main__":
+    unittest.main()

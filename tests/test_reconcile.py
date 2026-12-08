@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import tempfile
 import unittest
@@ -117,6 +118,67 @@ class TestConversation(TempFolder):
         council.approve([changes[0]["draft_id"]])
         self.assertEqual(ctx.db.get_requirement("R1")["status"], "withdrawn")
         self.assertEqual(changes[0]["status"], "approved")
+
+
+class PlatformsDropped(SimulatedProvider):
+    """The test of 08/12/2026: Android and TVs saved, then a meeting keeps only the desktop.
+
+    Read one utterance at a time, the Twin drafts the negative "shall not be available for Android nor TVs" and links
+    it as the replacement of the Android requirement; the reconciliation withdraws both platforms."""
+
+    def _twin_draft(self, messages):
+        data = json.loads(messages[-1]["content"])
+        if "apenas para desktop" in data["utterance"]:
+            return {"requirements": [{"title": "Sem Android nem TVs", "class": "FR", "topic": "plataformas",
+                                      "statement": "O sistema não deve ser disponibilizado para Android nem para TVs."}]}
+        return super()._twin_draft(messages)
+
+    def _expert_review(self, messages):
+        statement = json.loads(messages[-1]["content"])["draft"]["statement"]
+        if "não deve ser disponibilizado" in statement:
+            return {"action": "keep", "duplicate_of": None, "motive": "substitui R1",
+                    "links": [{"kind": "supersedes", "target": "R1", "reason": "sem Android"}]}
+        return super()._expert_review(messages)
+
+    def _twin_reconcile(self, messages):
+        return {"changes": [{"action": "withdraw", "target": "R1", "reason": "só desktop", "turns": ["T3"]},
+                            {"action": "withdraw", "target": "R2", "reason": "só desktop", "turns": ["T3"]}]}
+
+
+class TestOneDecisionTwoMechanisms(TempFolder):
+    def council(self):
+        ctx = open_context(os.path.join(self.tmp.name, "platforms"), PlatformsDropped(), validation=False)
+        self.addCleanup(ctx.db.close)
+        council = Council(ctx)
+        council.start()
+        council.hear_meeting("Cliente: O sistema deve sair para celulares Android.\nCliente: O sistema deve ser responsivo para TVs.")
+        council.approve()
+        return ctx, council
+
+    def test_the_reconciliation_decides_and_the_draft_lets_go_of_its_replacement_link(self):
+        ctx, council = self.council()
+        self.assertEqual([r["id"] for r in ctx.db.list_requirements(only_active=True)], ["R1", "R2"])
+        council.hear_meeting("Cliente: Por isso o sistema será lançado apenas para desktop.")
+        negative = next(d for d in council.drafts if "não deve" in (d["requirement"].get("statement") or ""))
+        self.assertFalse([l for l in negative["requirement"].get("links") or [] if l["kind"] == "supersedes"])
+
+        council.approve()
+        self.assertEqual({r: ctx.db.get_requirement(r)["status"] for r in ("R1", "R2")}, {"R1": "withdrawn", "R2": "withdrawn"})
+        changes = [d for d in council.drafts if d["requirement"].get("change")]
+        self.assertEqual([d["status"] for d in changes], ["approved", "approved"])  # nothing rejected behind the PO's back
+
+    def test_a_change_whose_target_left_in_the_same_approval_is_done_and_says_so(self):
+        ctx, council = self.council()
+        council.hear_meeting("Cliente: Por isso o sistema será lançado apenas para desktop.")
+        # Put back what the old code did: the negative draft still replaces R1 when the withdrawal of R1 is approved.
+        negative = next(d for d in council.drafts if "não deve" in (d["requirement"].get("statement") or ""))
+        negative["requirement"]["links"] = [{"kind": "supersedes", "target": "R1", "reason": "sem Android"}]
+        council.approve()
+        withdraw_r1 = next(d for d in council.drafts if (d["requirement"].get("change") or {}).get("target") == "R1")
+        self.assertEqual(withdraw_r1["status"], "approved")
+        self.assertIn("R1", withdraw_r1["note"])
+        board = {d["draft_id"]: d for d in council.board()}
+        self.assertEqual(board[withdraw_r1["draft_id"]]["note"], withdraw_r1["note"])  # the PO sees why
 
 
 if __name__ == "__main__":

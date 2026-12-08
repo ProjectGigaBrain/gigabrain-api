@@ -55,6 +55,10 @@ PHRASES = {
     },
     "change_withdraw": {"English": "Withdraw {target}: {reason}", "Portuguese": "Retirar {target}: {reason}"},
     "change_supersede": {"English": "{by} supersedes {target}: {reason}", "Portuguese": "{by} substitui {target}: {reason}"},
+    "change_already_done": {"English": "{target} had already left in this approval ({by}).",
+                            "Portuguese": "{target} já tinha saído nesta mesma aprovação ({by})."},
+    "change_not_applied": {"English": "Not applied: {target} no longer holds (status: {status}).",
+                           "Portuguese": "Não aplicado: {target} não vale mais (status: {status})."},
     "nothing_to_approve": {"English": "There is no proposal to approve yet.", "Portuguese": "Ainda não há proposta para aprovar."},
     "no_expert_yet": {
         "English": "There is no expert yet for: {topics}. It will be created after the meeting; what do you already know about it?",
