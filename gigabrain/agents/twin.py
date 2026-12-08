@@ -19,7 +19,7 @@ The PO always has the final word: nothing is saved without explicit approval.
 from __future__ import annotations
 
 from .. import requirement_format
-from ..language import spoken_language, written_in
+from ..language import for_model, spoken_language, written_in
 from ..messages import LEADER, PO, SYSTEM, TWIN
 from .base import Agent, as_json
 
@@ -105,7 +105,12 @@ Drafts: a PO message may bring "drafts", the requirements already proposed in th
 - a requirement without "draft_id" is a new draft;
 - to drop drafts the PO rejects, list their ids in "remove_drafts";
 - drafts you do not mention stay as they are, so return only what changes.
-Approved requirements are no longer drafts: they are in the Repository (R1, R2...).
+Approved requirements are no longer drafts: they are in the Repository (R1, R2...). A message may bring
+"saved_in_this_conversation": the drafts the PO already approved and the requirement each one became ("D2" -> "R2").
+To change a saved requirement, propose a new version with "base": "R<n>". To drop one that a later decision made
+obsolete (an idea set aside, a platform cut, an option that lost), list it in "withdraw" with the reason: the PO
+approves the withdrawal like a draft. Never put a saved requirement in "remove_drafts", and do not propose again a
+saved requirement that does not change ("login stays as it is" needs nothing).
 
 If the Leader returns questions_for_po, take them to the PO before proposing.
 If there are conflicts, show them to the PO and let the PO decide.
@@ -125,9 +130,10 @@ Always answer with a single JSON object:
       "reason": "why this requirement (or this new version) exists",
       "draft_id": null or "D<n>" }}
   ],
-  "remove_drafts": ["D<n>", ...]
+  "remove_drafts": ["D<n>", ...],
+  "withdraw": [{{"target": "R<n>", "reason": "why it no longer holds"}}]
 }}
-"query" is filled only with "action": "consult"; "requirements" and "remove_drafts" only with "action": "propose".
+"query" is filled only with "action": "consult"; "requirements", "remove_drafts" and "withdraw" only with "action": "propose".
 Be direct and concise. Do not repeat what the PO already said.
 """
 
@@ -191,6 +197,9 @@ reviewed your draft and made a recommendation. Decide:
 Follow the recommendation when the utterances support it; reject it when it contradicts what
 was said. Discard as duplicate when the draft says the same as a saved requirement, even in
 other words; save it and link it with "refines" only when it brings new information.
+A later decision that replaces saved requirements ("the system will be launched only for desktop" after Android and
+TVs were saved) is a requirement: save it, and link it with "supersedes" to each requirement it replaces. That it
+contradicts a saved requirement is never a reason to discard it: the later decision prevails.
 LANGUAGE: keep "statement" in the language given in "language". Never translate.
 
 Answer with a single JSON object:
@@ -275,7 +284,8 @@ Rules:
 - A pending draft of this meeting that only says that something will no longer exist or be done ("the system shall
   not be available for Android nor for TVs") is not a requirement: it is the decision itself. Withdraw the
   requirements it is about AND withdraw that draft. Keep a draft that states what the system does instead ("the
-  system shall run only on a desktop browser"): it may supersede what it replaces.
+  system shall run only on a desktop browser", "launched only for desktop, without Android"): a draft with "only"
+  says what the system does and is never withdrawn; let it supersede what it replaces.
 - When nothing changes, answer an empty list.
 LANGUAGE: write "statement" and "reason" in the language given in "language". Never translate.
 
@@ -333,7 +343,7 @@ class DigitalTwin(Agent):
     def _think(self, data: dict, may_retry: bool = True) -> dict:
         """Take one message and decide the next action, without telling anyone yet."""
         if self.language:
-            data = {**data, "language": self.language}
+            data = {**data, "language": for_model(self.language)}
         if self.briefing and not self.history:
             data = {**data, "memory": self.briefing}
         self.history.append({"role": "user", "content": as_json(data)})
@@ -342,7 +352,11 @@ class DigitalTwin(Agent):
         if decision.get("action") not in ("ask", "consult", "propose"):
             decision["action"] = "ask"
         decision["remove_drafts"] = [d for d in (decision.get("remove_drafts") or []) if isinstance(d, str)]
-        if decision["action"] == "propose" and not decision["requirements"] and not decision["remove_drafts"]:
+        decision["withdraw"] = [{"target": w["target"], "reason": str(w.get("reason") or "")}
+                                for w in (decision.get("withdraw") or [])
+                                if isinstance(w, dict) and str(w.get("target") or "").startswith("R")]
+        if decision["action"] == "propose" and not decision["requirements"] and not decision["remove_drafts"] \
+                and not decision["withdraw"]:
             decision["action"] = "ask"
         decision["message_to_po"] = decision.get("message_to_po") or NOTHING_TO_SAY
         decision["requirements"] = [
@@ -374,11 +388,14 @@ class DigitalTwin(Agent):
         else:
             self.send(PO, "question_to_po", {"text": decision.get("message_to_po", "")})
 
-    def hear_po(self, text: str, drafts: list[dict] | None = None, memory: list[dict] | None = None) -> dict:
+    def hear_po(self, text: str, drafts: list[dict] | None = None, memory: list[dict] | None = None,
+                saved: list[dict] | None = None) -> dict:
         """`drafts`: the requirements of the conversation the PO has not approved yet.
-        `memory`: facts about the PO and the project the Twin remembers that fit this message (Mem0)."""
+        `memory`: facts about the PO and the project the Twin remembers that fit this message (Mem0).
+        `saved`: the drafts of the conversation the PO approved, and the requirement each became."""
         self.language = spoken_language(text) or self.language  # a short "yes" keeps the language of the conversation
         return self._decide({"from": "po", "text": text, **({"drafts": drafts} if drafts else {}),
+                             **({"saved_in_this_conversation": saved} if saved else {}),
                              **({"po_memory": memory} if memory else {})})
 
     def hear_leader(self, consolidated_answer: dict) -> dict:
@@ -401,7 +418,7 @@ class DigitalTwin(Agent):
         line = lambda t: f"[{t['id']}] {t['speaker']}: {t['text']}"
         answer = self.call_llm("twin_draft", DRAFT_PROMPT + (note or ""), [{"role": "user", "content": as_json({
             "project": project["title"],
-            "language": project.get("language", "en"),
+            "language": for_model(project.get("language", "en")),
             "context": [line(t) for t in turns[max(0, utterance_index - CONTEXT_UTTERANCES):utterance_index]],
             "utterance": line(utterance),
             "already_saved": already_saved[-SAVED_IN_PROMPT:],
@@ -421,7 +438,7 @@ class DigitalTwin(Agent):
     def revise(self, draft: dict, feedback: str, utterances: dict[str, str], language: str = "en") -> dict | None:
         """Fix a draft the Critic returned. Returns the new draft, or None if nothing usable came back."""
         answer = self.call_llm("twin_revise", REVISE_PROMPT, [{"role": "user", "content": as_json({
-            "language": language,
+            "language": for_model(language),
             "draft": {k: draft.get(k) for k in (*requirement_format.EMPTY_REQUIREMENT, "topic")},
             "utterances": utterances,
             "validation_feedback": feedback,
@@ -455,7 +472,7 @@ class DigitalTwin(Agent):
         if not repository:
             return []
         answer = self.call_llm("twin_reconcile", RECONCILE_PROMPT, [{"role": "user", "content": as_json({
-            "language": language,
+            "language": for_model(language),
             "meeting": [f"[{t['id']}] {t['speaker']}: {t['text']}" for t in turns],
             "repository": repository,
             "open_conflicts": open_conflicts,
@@ -470,7 +487,7 @@ class DigitalTwin(Agent):
         Empty when the model gave nothing usable: the requirement is saved without it, as before."""
         nfr = requirement["class"] == "NFR"
         answer = self.call_llm("twin_card", CARD_PROMPT, [{"role": "user", "content": as_json({
-            "language": language, "class": requirement["class"], "statement": requirement["statement"],
+            "language": for_model(language), "class": requirement["class"], "statement": requirement["statement"],
             "story": requirement.get("story"), "utterances": utterances,
         })}])
         key, fields = ("constraint", requirement_format.CONSTRAINT_FIELDS) if nfr else ("story", requirement_format.STORY_FIELDS)
@@ -492,7 +509,7 @@ class DigitalTwin(Agent):
                         "links": [], "motive": AGREED.get(language, AGREED["en"])}
         else:
             payload = {
-                "language": language,
+                "language": for_model(language),
                 "draft": {k: draft[k] for k in ("statement", "class", "subtype", "turns")},
                 "recommendation": {k: v for k, v in recommendation.items() if k != "validation"},
                 "utterances": utterances,

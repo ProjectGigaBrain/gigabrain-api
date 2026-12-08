@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from .. import knowledge
 from ..database import slug
-from ..language import phrase
+from ..language import for_model, phrase
 from ..messages import LEADER, REGISTRY, TWIN, expert
 from .base import Agent, as_json
 from .expert import Expert
@@ -28,6 +28,10 @@ Digital Twin and decide which experts (one per business topic) must answer. A re
 involve several topics: "notify the customer when the payment is confirmed" involves payments
 and notifications. Reuse existing experts; suggest a new topic only when no existing expert
 covers the subject. Topics are about the business, never about code.
+A topic is a business area broad enough to gather related subjects: the devices or channels the system runs on are
+ONE topic (platforms), not one per device (Android, TV, desktop); synonyms are one topic (login and authentication);
+a screen or the interface of a feature belongs to that feature. Use the fewest topics that cover the query, usually
+one or two, and never two subqueries for the same expert.
 
 LANGUAGE: write each "question" and "description" in the language given in "language", even when
 the query is in another one. When no "language" comes, use the language of the query.
@@ -87,19 +91,22 @@ class Leader(Agent):
             "suggested_topics": topics,
             "experts": [{"id": e["id"], "topic": e["topic"], "description": e["description"]} for e in experts],
             "mode": self.ctx.mode,
-            **({"language": language} if language else {}),
+            **({"language": for_model(language)} if language else {}),
         })}])
         subqueries = decomposition.get("subqueries") or [
             {"expert_id": None, "topic": t, "description": f"Requirements about {t}", "question": question} for t in topics
         ]
         self.send(LEADER, "decomposition", {"question": question, "subqueries": subqueries})
 
-        answers, without_expert = [], []
+        answers, without_expert, asked = [], [], set()
         for sub in subqueries:
             exp = self._get_or_create(sub, language)
             if not exp:
                 without_expert.append(sub["topic"])
                 continue
+            if exp.id in asked:  # two subqueries that are one topic in another form: the expert answers once
+                continue
+            asked.add(exp.id)
             self.send(expert(exp.id), "query", {"question": sub["question"], "topic": exp.topic})
             answers.append(exp.answer(sub["question"], language))
 
@@ -122,7 +129,7 @@ class Leader(Agent):
                     "related_requirements": list(a["related_requirements"])}
         result = self.call_llm("leader_consolidate", CONSOLIDATE_PROMPT, [{"role": "user", "content": as_json({
             "question": question, "answers": answers,
-            **({"language": language} if language else {}),
+            **({"language": for_model(language)} if language else {}),
         })}])
         return {key: result.get(key, default) for key, default in empty.items()}
 

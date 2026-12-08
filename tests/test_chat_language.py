@@ -12,7 +12,7 @@ import unittest
 
 from gigabrain.agents.leader import Leader
 from gigabrain.council import Council, open_context
-from gigabrain.language import phrase, spoken_language, written_in
+from gigabrain.language import for_model, phrase, spoken_language, written_in
 from gigabrain.providers import SimulatedProvider
 
 REQUEST_EN = "I need a requirement that allows registered users to change their email, but only once every 30 days"
@@ -29,6 +29,9 @@ MESSAGE_PT = ("Proposta de requisito para alteração de e-mail: usuário regist
               "Os critérios cobrem o caminho permitido, o bloqueio dentro de 30 dias, o e-mail já usado por outra conta e o "
               "primeiro uso. Confirme se esse comportamento atende, em especial o que fazer quando o novo e-mail já estiver em uso.")
 
+
+# The agents are told the Portuguese of Brazil: "Portuguese" alone got European Portuguese (08/12/2026).
+PT_FOR_MODEL = for_model("Portuguese")
 
 class TestSpokenLanguage(unittest.TestCase):
     def test_a_request_tells_its_language(self):
@@ -137,12 +140,12 @@ class TestEveryAgentIsTold(Conversation):
     def test_a_short_answer_keeps_the_language_of_the_conversation(self):
         provider = Script()
         self.talk(provider, REQUEST_PT, "sim")
-        self.assertEqual(provider.received["twin"][-1]["language"], "Portuguese")
+        self.assertEqual(provider.received["twin"][-1]["language"], PT_FOR_MODEL)
 
     def test_the_po_can_change_language(self):
         provider = Script()
         self.talk(provider, REQUEST_PT, REQUEST_EN)
-        self.assertEqual(provider.received["leader_decompose"][0]["language"], "Portuguese")
+        self.assertEqual(provider.received["leader_decompose"][0]["language"], PT_FOR_MODEL)
         self.assertEqual(provider.received["twin"][-1]["language"], "English")
 
     def test_in_another_language_nothing_is_said_and_nothing_is_checked(self):
@@ -230,7 +233,7 @@ class TestKnowledgeFiles(Conversation):
         for role in ("expert_create", "expert_update"):
             for received in provider.received.get(role, []):
                 with self.subTest(role):
-                    self.assertEqual(received["language"], "Portuguese")
+                    self.assertEqual(received["language"], PT_FOR_MODEL)
         self.assertIn("expert_create", provider.received)
 
     def test_a_meeting_keeps_its_prompts(self):

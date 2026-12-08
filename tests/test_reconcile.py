@@ -181,5 +181,45 @@ class TestOneDecisionTwoMechanisms(TempFolder):
         self.assertEqual(board[withdraw_r1["draft_id"]]["note"], withdraw_r1["note"])  # the PO sees why
 
 
+class OnlyDesktopWithdrawnToo(PlatformsDropped):
+    """The manual test of 08/12/2026: the draft of the decision itself says "only for desktop", and the reconciliation
+    withdraws it together with Android and TVs."""
+
+    def _twin_draft(self, messages):
+        data = json.loads(messages[-1]["content"])
+        if "apenas para desktop" in data["utterance"]:
+            return {"requirements": [{"title": "Só desktop", "class": "FR", "topic": "plataformas",
+                                      "statement": "O sistema deve ser lançado apenas para desktop, sem versão para Android nem para TVs."}]}
+        return SimulatedProvider._twin_draft(self, messages)
+
+    def _expert_review(self, messages):
+        return SimulatedProvider._expert_review(self, messages)
+
+    def _twin_reconcile(self, messages):
+        desktop = next(i["id"] for i in json.loads(messages[-1]["content"])["repository"] if i.get("pending_draft"))
+        return {"changes": [{"action": "withdraw", "target": "R1", "reason": "só desktop", "turns": ["T3"]},
+                            {"action": "withdraw", "target": "R2", "reason": "só desktop", "turns": ["T3"]},
+                            {"action": "withdraw", "target": desktop, "reason": "é a própria decisão", "turns": ["T3"]}]}
+
+
+class TestTheDecisionItselfStays(TempFolder):
+    def test_a_draft_saying_only_desktop_is_kept_while_the_platforms_leave(self):
+        ctx = open_context(os.path.join(self.tmp.name, "only"), OnlyDesktopWithdrawnToo(), validation=False)
+        self.addCleanup(ctx.db.close)
+        council = Council(ctx)
+        council.start()
+        council.hear_meeting("Cliente: O sistema deve sair para celulares Android.\nCliente: O sistema deve ser responsivo para TVs.")
+        council.approve()
+        council.hear_meeting("Cliente: Por isso o sistema será lançado apenas para desktop.")
+        council.approve()
+        statuses = {r["id"]: r["status"] for r in ctx.db.list_requirements()}
+        self.assertEqual(statuses, {"R1": "withdrawn", "R2": "withdrawn", "R3": "active"})
+        self.assertIn("apenas para desktop", ctx.db.get_requirement("R3")["content"]["statement"])
+
+    def test_the_vote_is_told_that_a_later_decision_is_saved(self):
+        from gigabrain.agents.twin import DECIDE_PROMPT
+        self.assertIn("never a reason to discard it", DECIDE_PROMPT)
+
+
 if __name__ == "__main__":
     unittest.main()

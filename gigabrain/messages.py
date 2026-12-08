@@ -58,6 +58,9 @@ KINDS = {
     "reconciliation": "Twin -> Twin. {changes}: what a whole meeting made obsolete in the Repository (reconcile.py)",
     "requirement_reconciled": "Twin -> Repository. {action, target, by?, version?, reason, turns, decided_by}: "
                               "a requirement superseded, revised or withdrawn by a later decision",
+    "draft_skipped": "Twin -> System. {statement, repeats}: a requirement proposed again as it was saved is not a new draft",
+    "remove_ignored": "Twin -> System. {draft_id, status, saved_as}: the Twin asked to remove a draft that is not pending; "
+                      "nothing changed (a saved requirement leaves only through a withdrawal that names it)",
     "transcript": "System -> Twin. {project, title, turns}",
     "meeting": "PO -> Twin. {text, title, part, turns}: a meeting (or the next part of one) sent in a conversation",
     "draft_board": "Twin -> PO. {drafts}: the requirements of the conversation not yet approved, approved or rejected",

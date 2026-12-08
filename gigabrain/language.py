@@ -67,6 +67,17 @@ PHRASES = {
 }
 
 
+# How a language is named to a model. "Portuguese" alone got European Portuguese ("ecrãs", "inicia sessão",
+# "mantém-se") from a Brazilian PO in a real run (08/12/2026). Only the name the model reads changes: detection,
+# the checks and the keys of PHRASES keep "Portuguese", and an English evaluation is untouched.
+MODEL_NAMES = {"Portuguese": "Brazilian Portuguese (pt-BR)", "pt": "pt-BR (Brazilian Portuguese)"}
+
+
+def for_model(language: str | None) -> str | None:
+    """The language as it is written in a prompt: Portuguese is always the Brazilian one."""
+    return MODEL_NAMES.get(language, language) if language else language
+
+
 def phrase(key: str, language: str | None, **values) -> str:
     """A fixed text in `language` ("Portuguese", "Brazilian Portuguese"...), in English when there is none for it."""
     family = next((name for name in PHRASES[key] if language and name in language), "English")
