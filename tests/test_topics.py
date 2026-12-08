@@ -67,5 +67,21 @@ class TestDraftTopics(TempContext):
         self.assertTrue(provider.payloads[-1]["topics_in_use"])
 
 
+class TestMeetingOnlyConversation(TempContext):
+    def test_a_requirement_from_a_meeting_sent_in_the_chat_cites_no_missing_source(self):
+        # A conversation where the PO only sent meetings has nothing the PO wrote: cited as a source, it made every
+        # requirement of it fail with "the cited source does not exist" (08/12/2026).
+        from gigabrain.validation.host import validation_of
+        ctx = open_context(os.path.join(tempfile.mkdtemp(), "data"), SimulatedProvider())
+        self.addCleanup(ctx.db.close)
+        council = Council(ctx)
+        council.start()
+        council.hear_meeting("Cliente: O sistema deve sair para celulares Android.")
+        council.approve()
+        report = validation_of(ctx.db, "R1")
+        checks = {f["check_id"] for f in report.get("findings") or []}
+        self.assertNotIn("grounding.evidence_resolvable", checks)
+
+
 if __name__ == "__main__":
     unittest.main()

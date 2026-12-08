@@ -347,6 +347,11 @@ class RepositoryReader:
                 if self._modes.get(ref, "").startswith("meeting_"):
                     continue  # the meeting itself; what grounds the requirement are its turns
                 source = self._cached(kind, ref, conversation_source)
+                if source is None and ref in self._modes and self.turns(ref):
+                    # A conversation where the PO only sent meetings: there is nothing the PO wrote to cite, and its
+                    # turns ground the requirement. Cited anyway, it read as a source that does not exist, a blocker
+                    # on every requirement of the conversation (08/12/2026).
+                    continue
                 evidence.append(EvidenceRef(source_id=ref))
                 dialogue = self._cached("dialogue", ref, dialogue_source)
                 if source is not None and dialogue is not None:
