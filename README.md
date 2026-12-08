@@ -17,6 +17,7 @@ GigaBrain lives in the [ProjectGigaBrain](https://github.com/ProjectGigaBrain) o
 | [`gigabrain-api`](https://github.com/ProjectGigaBrain/gigabrain-api) | this one: agents, databases, REST API, dashboard and evaluation |
 | [`gigabrain-web`](https://github.com/ProjectGigaBrain/gigabrain-web) | web application where the PO talks to the Twin |
 | [`gigabrain-dataset`](https://github.com/ProjectGigaBrain/gigabrain-dataset) | meetings and gold standard used in the evaluation |
+| [`gigabrain-trace`](https://github.com/ProjectGigaBrain/gigabrain-trace) | optional memory and traceability service (see [below](#memory-and-traceability-service-optional)) |
 
 Clone them side by side:
 
@@ -24,7 +25,8 @@ Clone them side by side:
 Projects/
 ├── gigabrain-api/
 ├── gigabrain-web/
-└── gigabrain-dataset/
+├── gigabrain-dataset/
+└── gigabrain-trace/
 ```
 
 ## Install
@@ -265,12 +267,14 @@ next to them in the API and in the dashboard. More in `gigabrain/validation/READ
 
 ## Memory and traceability service (optional)
 
-GigaBrain can send everything its agents do to a separate service, and keep the PO's decisions and
+GigaBrain can send everything its agents do to a separate service,
+[`gigabrain-trace`](https://github.com/ProjectGigaBrain/gigabrain-trace), and keep the PO's decisions and
 documents in that service's memory, so that the agents (and the next conversations) can use them. It is
 **off** unless asked for: without `--hub`, GigaBrain runs exactly as before, and `evaluate` and `demo`
 never use it (a memory would carry one run into the next).
 
 ```bash
+# start the service first: in gigabrain-trace/rastreabilidade, `docker compose up --build`
 export GIGABRAIN_HUB_URL=http://localhost:8002        # address of the service (required)
 python main.py chat --hub                             # or: python main.py api --hub
 ```
@@ -285,6 +289,7 @@ python main.py chat --hub                             # or: python main.py api -
 | `GIGABRAIN_HUB_MIN_SCORE` | 0.1 | a memory excerpt scoring less is not shown to an agent |
 | `GIGABRAIN_HUB_PERSON_MEMORY` | on | `0`: the Twin does not remember what the PO says (Mem0); decisions and documents stay |
 | `GIGABRAIN_HUB_PERSON_MIN_SCORE` | 0.2 | a fact about the PO scoring less is not shown to the Twin |
+| `GIGABRAIN_HUB_CONTEXT_WINDOW` | 0 | context window of the model, recorded with it in the service (0 = unknown) |
 
 **Traceability.** Every call to the LLM (prompt version, messages, answer, tokens) and every message between
 agents is sent in the background, in order. A conversation is a session; each thing the PO does (a message, a
@@ -429,7 +434,7 @@ Messages, meetings and the draft buttons all answer the same way:
 - A message may take up to ~1 minute; a meeting, several minutes (one utterance at a time).
 - Limits: 50,000 characters per message (`GIGABRAIN_MAX_MESSAGE_CHARS`), 200,000 per meeting
   part (`GIGABRAIN_MAX_MEETING_CHARS`), 5 files of up to 10 MB (.txt, .md, .csv, .json, .docx,
-  .pdf). `GET /health` returns them.
+  .xml, .pdf). `GET /health` returns them.
 - Open conversations live in the API memory. If it restarts, a conversation is brought back
   from the log on its next message, with its drafts.
 - Errors: 401 token, 404 not found, 409 closed conversation or nothing to approve, 422 invalid
@@ -601,6 +606,9 @@ The draft of the evaluation method for the paper is in `docs/evaluation-method.m
 | File | Content |
 |---|---|
 | `main.py` | command line |
+| `gigabrain/projects.py` | projects of the PO: one folder of databases, logs and experts each |
+| `gigabrain/language.py` | which language the PO writes in (English or Portuguese), told to every agent |
+| `gigabrain/demo.py` | the sample conversations of `python main.py demo` |
 | `gigabrain/messages.py` | format of the messages between agents |
 | `gigabrain/database.py` | SQLite databases |
 | `gigabrain/requirement_format.py` | requirement structure and format checks |
@@ -629,3 +637,4 @@ The draft of the evaluation method for the paper is in `docs/evaluation-method.m
 | `tests/` | tests |
 
 `docs/architecture.html` and `docs/diagram-editor.html` are the original architecture note and diagram.
+`docs/avaliacao-comparativa.html` is the comparative evaluation (in Portuguese).
