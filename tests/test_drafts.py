@@ -64,6 +64,28 @@ class TestDocuments(unittest.TestCase):
         self.assertEqual(documents.text_of("notes.md", "# Rules\n- refunds".encode()), "# Rules\n- refunds")
         self.assertEqual(documents.text_of("minutes.docx", docx("Line one\nLine two")), "Line one\nLine two")
 
+    def test_reads_xml(self):
+        xml = ('<?xml version="1.0" encoding="UTF-8"?><ns:rules xmlns:ns="urn:x"><ns:rule id="1">Refunds only by finance.</ns:rule>'
+               '<ns:rule id="2">  Invoices   by email. </ns:rule></ns:rules>').encode()
+        self.assertEqual(documents.text_of("rules.xml", xml), "rule: Refunds only by finance.\nrule: Invoices by email.")
+
+    def test_refuses_dangerous_or_broken_xml(self):
+        bomb = b'<?xml version="1.0"?><!DOCTYPE a [<!ENTITY x "boom">]><a>&x;</a>'
+        with self.assertRaises(documents.DocumentError):
+            documents.text_of("bomb.xml", bomb)
+        with self.assertRaises(documents.DocumentError):
+            documents.text_of("broken.xml", b"<a><b></a>")
+
+    def test_reads_pdf(self):
+        from reportlab.pdfgen import canvas
+        buf = io.BytesIO()
+        c = canvas.Canvas(buf)
+        c.drawString(72, 750, "Refunds only by the finance team.")
+        c.save()
+        self.assertIn("Refunds only by the finance team.", documents.text_of("rules.pdf", buf.getvalue()))
+        with self.assertRaises(documents.DocumentError):
+            documents.text_of("broken.pdf", b"not a pdf")
+
     def test_refuses_what_it_cannot_read(self):
         with self.assertRaises(documents.DocumentError):
             documents.text_of("image.png", b"\x89PNG")
@@ -199,6 +221,14 @@ class TestAttachedFiles(ApiCase):
         sent = [m for m in self.client.get(self.url(cid)).json()["messages"] if m["kind"] == "po_request"][0]["text"]
         self.assertIn("--- Attached document: rules.md ---\nRefunds only by the finance team.", sent)
         self.assertIn("Invoices are emailed within 1 hour.", sent)
+
+    def test_xml_goes_through_the_api(self):
+        cid = self.open()
+        files = [("files", ("rules.xml", b"<rules><rule>Refunds only by finance.</rule></rules>", "application/xml"))]
+        r = self.client.post(self.url(cid, "/messages"), data={"text": "Use this"}, files=files)
+        self.assertEqual(r.status_code, 200)
+        sent = [m for m in self.client.get(self.url(cid)).json()["messages"] if m["kind"] == "po_request"][0]["text"]
+        self.assertIn("--- Attached document: rules.xml ---\nrule: Refunds only by finance.", sent)
 
     def test_files_that_cannot_be_read(self):
         cid = self.open()

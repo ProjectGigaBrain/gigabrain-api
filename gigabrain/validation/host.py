@@ -18,6 +18,7 @@ a declared origin instead of believing it.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 
 from .. import knowledge
 from ..database import EVOLUTION_LINKS, Database
@@ -37,7 +38,7 @@ from .model import (
 from .report import to_summary
 
 #: Kinds of entries in the `sources` of a saved requirement that point to content.
-CONTENT_SOURCE_KINDS = ("turn", "conversation", "expert", "requirement")
+CONTENT_SOURCE_KINDS = ("turn", "conversation", "expert", "requirement", "memory")
 
 
 # --------------------------------------------------------------------------
@@ -108,10 +109,16 @@ def proposal_ids(db: Database, requirements: list[dict]) -> dict[str, str]:
 
     The Twin does not know P1, and writes R3 for the requirement it proposes just before: once
     saved, that link is right. A new version of an existing requirement takes no new id.
+
+    The PO's working list names its requirements D1, D2..., and the Twin links to them by that name
+    (it has no other for what is not saved yet). A requirement that revises D1 is what a link to D1
+    means, so {"D1": "P1"} too.
     """
     number = int(db._next_requirement_id()[1:])
     ids: dict[str, str] = {}
     for position, requirement in enumerate(requirements, start=1):
+        if isinstance(requirement.get("draft_id"), str) and requirement["draft_id"]:
+            ids[requirement["draft_id"]] = f"P{position}"
         if not (requirement.get("base") and db.get_requirement(requirement["base"])):
             ids[f"R{number}"] = f"P{position}"
             number += 1
@@ -219,6 +226,27 @@ def requirement_source(db: Database, requirement_id: str) -> SourceDocument | No
                           origin=f"{requirement_id} v{req['current_version']}")
 
 
+def _memory_source(ref: str, records: list[dict]) -> SourceDocument:
+    first = records[0]
+    return SourceDocument(id=f"memory:{ref}", text="\n".join(r.get("text") or "" for r in records), kind="memory",
+                          origin=f"memory, {first.get('kind') or 'record'} {ref} of {first.get('date') or '?'}")
+
+
+def memory_sources(db: Database, conversation_id: str) -> list[SourceDocument]:
+    """What the memory handed the experts in a conversation (documents and past decisions), read from the log."""
+    found: dict[str, list[dict]] = {}
+    for content in _events(db, ("memory_recall",), conversation_id):
+        for record in content.get("records") or []:
+            found.setdefault(str(record.get("ref")), []).append(record)
+    return [_memory_source(ref, records) for ref, records in found.items()]
+
+
+def memory_source(db: Database, ref: str) -> SourceDocument | None:
+    """One record of the memory a saved requirement cites, as the log of the project kept it."""
+    records = [r for content in _events(db, ("memory_recall",)) for r in content.get("records") or [] if str(r.get("ref")) == ref]
+    return _memory_source(ref, records) if records else None
+
+
 def consulted_in(db: Database, conversation_id: str) -> tuple[list[str], list[str]]:
     """(experts consulted, related requirements) of a conversation, read from the log.
 
@@ -243,6 +271,7 @@ def conversation_evidence(db: Database, conversation_id: str) -> tuple[list[Evid
     experts, related = consulted_in(db, conversation_id)
     sources += [s for s in (expert_source(db, e) for e in experts) if s]
     sources += [s for s in (requirement_source(db, r) for r in related) if s]
+    sources += memory_sources(db, conversation_id)
     evidence = [EvidenceRef(source_id=s.id) for s in sources]
     dialogue = dialogue_source(db, conversation_id) if spoken else None
     return evidence, sources + ([dialogue] if dialogue else [])  # the dialogue is read, never cited
@@ -325,6 +354,9 @@ class RepositoryReader:
             elif kind == "expert":
                 source = self._cached(kind, ref, expert_source)
                 evidence.append(EvidenceRef(source_id=f"expert:{ref}"))
+            elif kind == "memory":
+                source = self._cached(kind, ref, memory_source)
+                evidence.append(EvidenceRef(source_id=f"memory:{ref}"))
             else:
                 source = self._cached(kind, ref, requirement_source)
                 evidence.append(EvidenceRef(source_id=f"requirement:{ref}"))
@@ -413,11 +445,44 @@ def validation_of(db: Database, requirement_id: str, *, engine=None) -> dict | N
 # --------------------------------------------------------------------------
 
 
-class RepositoryTraceability:
-    """TraceabilityProvider over the Requirements Repository (read only)."""
+def _last_board(db: Database, conversation_id: str | None) -> list[dict]:
+    """The drafts of the last board of the conversation, as the PO saw them."""
+    if not conversation_id:
+        return []
+    row = db.con.execute("SELECT content FROM event WHERE kind = 'draft_board' AND conversation_id = ? ORDER BY id DESC LIMIT 1",
+                         (conversation_id,)).fetchone()
+    return (json.loads(row[0]).get("drafts") or []) if row else []
 
-    def __init__(self, db: Database) -> None:
+
+def pending_drafts(db: Database, conversation_id: str | None) -> set[str]:
+    """The drafts (D1, D2...) the PO has not decided on, by the last board of the conversation."""
+    return {d["draft_id"] for d in _last_board(db, conversation_id) if d.get("status") == "pending" and d.get("draft_id")}
+
+
+def saved_drafts(db: Database, conversation_id: str | None) -> dict[str, str]:
+    """The drafts the PO approved, and the requirement each one became: {"D1": "R1"}.
+
+    Approving saves a link to D1 as a link to R1 (`Council.approve`), so the Critic reads it the same
+    way. Without this, a link to an approved draft is reported as a made-up id, and the Twin deletes it.
+    """
+    return {d["draft_id"]: d["saved_as"] for d in _last_board(db, conversation_id)
+            if d.get("status") == "approved" and d.get("draft_id") and d.get("saved_as")}
+
+
+class RepositoryTraceability:
+    """TraceabilityProvider over the Requirements Repository (read only).
+
+    `drafts` says which drafts of the conversation are pending (see `pending_drafts`): a draft is not in
+    the repository yet, but a link to it is a real relation, not a made-up id. It is not part of the port;
+    a check that wants it asks with `getattr(trace, "is_draft", None)`.
+    """
+
+    def __init__(self, db: Database, drafts: Callable[[], set[str]] | None = None) -> None:
         self.db = db
+        self._drafts = drafts
+
+    def is_draft(self, requirement_id: str) -> bool:
+        return bool(self._drafts) and requirement_id in self._drafts()
 
     def knows(self, requirement_id: str) -> bool:
         return self.db.get_requirement(requirement_id) is not None
