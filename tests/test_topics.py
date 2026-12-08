@@ -25,6 +25,39 @@ class TempContext(unittest.TestCase):
         return ctx
 
 
+class ProposesWithTopics(SimulatedProvider):
+    """The Twin of the chat proposes one requirement with the topics it lists, as the real one did."""
+
+    def __init__(self, topics):
+        super().__init__()
+        self.topics = topics
+
+    def _twin(self, messages):
+        return {"action": "propose", "message_to_po": "Proponho.", "query": None, "requirements": [{
+            "title": "Android", "statement": "O sistema deve estar disponível como aplicativo para Android.", "class": "FR",
+            "topics": self.topics, "story": {"role": "vendedor", "goal": "usar no celular", "benefit": "vender na rua"},
+            "acceptance_criteria": [{"scenario": "s", "given": "g", "when": "w", "then": "o aplicativo abre"}]}]}
+
+
+class TestExpertsOfAnApproval(TempContext):
+    def approve(self, topics, existing=()):
+        ctx = self.context(ProposesWithTopics(topics))
+        for topic in existing:
+            Leader(ctx)._get_or_create({"topic": topic})
+        council = Council(ctx)
+        council.start()
+        council.talk("Quero o sistema no Android.")
+        council.approve()
+        return sorted(e["id"] for e in ctx.db.list_experts())
+
+    def test_a_topic_with_an_expert_takes_the_requirement_and_no_other_is_created(self):
+        # A real run made one expert per topic the Twin listed: ten in one conversation (08/12/2026).
+        self.assertEqual(self.approve(["android", "plataforma", "mobile"], existing=["plataformas"]), ["plataformas"])
+
+    def test_with_no_expert_yet_only_one_is_created(self):
+        self.assertEqual(self.approve(["plataformas", "android", "mobile"]), ["plataformas"])
+
+
 class TestTopicKey(unittest.TestCase):
     def test_singular_plural_and_accents_are_one_topic(self):
         for a, b in [("plataforma", "plataformas"), ("notificação", "Notificações"), ("payment", "payments"),
@@ -44,6 +77,29 @@ class TestLeader(TempContext):
         again = leader._get_or_create({"topic": "plataforma"})
         self.assertEqual(again.id, first.id)
         self.assertEqual([e["id"] for e in ctx.db.list_experts()], ["plataformas"])
+
+
+class SplitsIntoForms(SimulatedProvider):
+    """The Leader splits the query in one subquery per form of the same topic."""
+
+    def _leader_decompose(self, messages):
+        q = json.loads(messages[-1]["content"])["question"]
+        return {"subqueries": [{"expert_id": None, "topic": t, "description": t, "question": q}
+                               for t in ("plataformas", "plataforma", "Plataformas")]}
+
+
+class TestConsult(TempContext):
+    def test_one_topic_in_several_forms_is_one_expert_asked_once(self):
+        ctx = self.context(SplitsIntoForms())
+        answer = Leader(ctx).consult("Em quais plataformas o sistema roda?", ["plataformas"], "Portuguese")
+        self.assertEqual([e["id"] for e in ctx.db.list_experts()], ["plataformas"])
+        self.assertEqual([s["ref"] for s in answer["sources"] if s["kind"] == "expert"], ["plataformas"])
+
+    def test_the_leader_is_told_to_keep_devices_and_synonyms_in_one_topic(self):
+        # A real run made android, tv, desktop, interface, login and autenticacao experts in one chat (08/12/2026).
+        from gigabrain.agents.leader import DECOMPOSE_PROMPT
+        self.assertIn("ONE topic (platforms), not one per device", DECOMPOSE_PROMPT)
+        self.assertIn("synonyms are one topic", DECOMPOSE_PROMPT)
 
 
 class RecordsDraftPayload(SimulatedProvider):

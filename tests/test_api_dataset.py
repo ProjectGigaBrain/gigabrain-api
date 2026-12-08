@@ -139,12 +139,15 @@ class TestApiWithDataset(unittest.TestCase):
     def test_two_meetings_in_the_same_project_share_the_repository(self):
         project = self.new_project("two")
         messages = _po_messages(VARIANTS[0])
-        saved = []
-        for _ in range(2):
-            cid, _ = self.talk_until_proposal(project, messages)
-            saved += self.client.post(f"/projects/{project}/conversations/{cid}/approve").json()["saved"]
-        listed = {r["id"] for r in self.client.get(f"/projects/{project}/requirements").json()}
-        self.assertTrue(set(saved) <= listed)
+        cid, _ = self.talk_until_proposal(project, messages)
+        saved = self.client.post(f"/projects/{project}/conversations/{cid}/approve").json()["saved"]
+        self.assertTrue(saved)
+        # The second conversation says the same: it sees the repository the first one filled, so the same requirement
+        # is not proposed, nor saved, a second time (08/12/2026; before, the repository got it twice).
+        cid, _ = self.talk_until_proposal(project, messages)
+        self.assertEqual(self.client.post(f"/projects/{project}/conversations/{cid}/approve").status_code, 409)
+        listed = [r["id"] for r in self.client.get(f"/projects/{project}/requirements").json()]
+        self.assertEqual(sorted(listed), sorted(saved))
         self.assertEqual(len(self.client.get(f"/projects/{project}/conversations").json()), 2)
 
 

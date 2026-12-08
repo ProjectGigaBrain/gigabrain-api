@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from .. import knowledge
 from ..database import slug
+from ..language import for_model
 from ..messages import LEADER, REGISTRY, expert
 from .base import Agent, as_json, requirement_summary
 
@@ -148,7 +149,7 @@ class Expert(Agent):
             "description": description,
             "template": knowledge.initial_template(topic, description),
             "topic_requirements": new.topic_requirements(),
-            **({"language": language} if language else {}),
+            **({"language": for_model(language)} if language else {}),
         })}])
         md = answer.get("knowledge_markdown") or knowledge.initial_template(topic, description)
         new._store(md, "creation", {"created_by": created_by})
@@ -197,7 +198,7 @@ class Expert(Agent):
             "trigger": trigger,
             "topic_requirements": self.topic_requirements(),
             "max_chars": knowledge.MAX_CHARS,
-            **({"language": language} if language else {}),
+            **({"language": for_model(language)} if language else {}),
         })}])
         md = answer.get("knowledge_markdown")
         if not md:
@@ -261,7 +262,7 @@ class Expert(Agent):
         self.ctx.db.count_consultation(self.id)
         payload = {
             "topic": self.topic,
-            "language": language,
+            "language": for_model(language),
             "knowledge": self.read_knowledge(),
             "topic_requirements": self.topic_requirements(),
             "similar_from_other_topics": self.similar_from_other_topics(draft["statement"]),
@@ -315,7 +316,7 @@ class Expert(Agent):
             "knowledge": self.read_knowledge(),
             "topic_requirements": self.topic_requirements(),
             **({"memory": memory} if memory else {}),
-            **({"language": language} if language else {}),
+            **({"language": for_model(language)} if language else {}),
         })}])
         result = {
             "expert_id": self.id,

@@ -35,6 +35,7 @@ When a draft is approved:
 from __future__ import annotations
 
 import os
+import re
 from contextlib import nullcontext
 from typing import TYPE_CHECKING
 
@@ -43,7 +44,7 @@ from .agents import Context, DigitalTwin, Expert, Leader
 from .agents.base import as_json
 from .agents.twin import DRAFTS_NOTE
 from .approval import is_approval
-from .database import Database, slug
+from .database import LIVE_STATUSES, Database, slug
 from .language import phrase, spoken_language
 from .log import Recorder
 from .messages import LEADER, PO, REGISTRY, REPOSITORY, SYSTEM, TWIN, Message
@@ -78,6 +79,14 @@ def open_context(data_folder: str, provider, mode: str = "after_meeting", show_a
         ctx.hub = connect(hub, os.path.basename(os.path.normpath(data_folder)), provider)
         recorder.hub = ctx.hub
     return ctx
+
+
+# "Only" words: a statement with one of them says what the system does, even when it also says what it no longer does.
+_ONLY = re.compile(r"\b(apenas|somente|s[oó]|exclusivamente|only|exclusively|solely)\b", re.I)
+
+
+def _says_only(statement: str) -> bool:
+    return bool(_ONLY.search(statement))
 
 
 def _record(ctx: Context, sender: str, recipient: str, kind: str, content: dict) -> None:
@@ -257,7 +266,7 @@ class Council:
         self._open_question = None
         _record(self.ctx, PO, TWIN, "po_request", {"text": text})
         facts = self._recall_person(typed)
-        decision = self.twin.hear_po(text, self._for_the_twin(), facts)
+        decision = self.twin.hear_po(text, self._for_the_twin(), facts, self._saved_here())
 
         consultations = 0
         while decision["action"] == "consult":
@@ -276,7 +285,15 @@ class Council:
         # the drafts stay as they were and can still be approved.
         if decision["action"] == "propose":
             sources = [*self.sources, *({"kind": "requirement", "ref": rid} for rid in self.related)]
+            withdraw = list(decision.get("withdraw") or [])
             for requirement in decision["requirements"]:
+                pending = (self._draft(requirement.get("draft_id")) or {}).get("status") == "pending"
+                repeats = None if pending or requirement.get("base") else self._repeats_a_saved_requirement(requirement["statement"])
+                if repeats:
+                    # Proposed again as it was saved ("login stays as it is"): it is not a new requirement. A real run
+                    # saved the same login twice this way (08/12/2026).
+                    _record(self.ctx, TWIN, SYSTEM, "draft_skipped", {"statement": requirement["statement"], "repeats": repeats})
+                    continue
                 before = self._snapshot(requirement.get("draft_id"))
                 draft_id, changed = self._put(requirement, "chat", list(sources), requirement.get("draft_id"))
                 if changed:  # what the PO said is why the draft changed
@@ -286,6 +303,13 @@ class Council:
                 if draft and draft["status"] == "pending":
                     draft["status"] = "rejected"
                     self._remember_rejected(draft, typed)
+                elif draft:
+                    # Not a pending draft: nothing changes. A saved requirement leaves only through "withdraw", which
+                    # names it. Turning "remove D2" into "withdraw what D2 became" withdrew the login in a real run: the
+                    # Twin meant the TV, which had never become a draft (08/12/2026).
+                    _record(self.ctx, TWIN, SYSTEM, "remove_ignored", {"draft_id": draft_id, "status": draft["status"],
+                                                                     "saved_as": draft.get("saved_as")})
+            self._withdraw_in_chat(withdraw, typed)
             self._record_board()
         elif decision["action"] == "ask":
             self._open_question = decision.get("message_to_po")
@@ -404,6 +428,10 @@ class Council:
             sources = [{"kind": "turn", "ref": t, "meeting": part} for t in change["turns"]]
             if target.startswith("D"):  # a pending draft: no requirement exists yet
                 draft = self._draft(target)
+                if change["action"] != "revise" and _says_only(draft["requirement"].get("statement") or ""):
+                    # "Only for desktop" is what the system does from now on, not just what it stops doing. A real run
+                    # withdrew it with the requirements it replaced, and the decision itself was lost (08/12/2026).
+                    continue
                 if change["action"] == "revise":
                     draft["requirement"] = {**draft["requirement"], "statement": change["statement"]}
                     draft["revision"] = draft.get("revision", 1) + 1
@@ -431,20 +459,56 @@ class Council:
                     other["requirement"]["links"] = [l for l in links if not (l.get("kind") == "supersedes" and l.get("target") == target)]
                     if other["draft_id"] not in out["changed"]:
                         out["changed"].append(other["draft_id"])
-            req = self.ctx.db.get_requirement(target)
             if change["action"] == "revise":
                 requirement = {**reconcile.revised_content(self.ctx, self.twin, target, change, utterances, code),
                                "base": target, "links": [], "reason": change["reason"]}
+                draft_id, _ = self._put(requirement, "meeting", sources)
             else:
-                key = "change_withdraw" if change["action"] == "withdraw" else "change_supersede"
-                text = phrase(key, language, target=target, by=by, reason=change["reason"])
-                requirement = {"title": text, "statement": text, "kind": "change", "topics": req["topics"],
-                               "turns": change["turns"], "reason": change["reason"],
-                               "change": {k: change[k] for k in ("action", "target", "by", "reason", "turns")}}
-            draft_id, _ = self._put(requirement, "meeting", sources)
+                draft_id = self._change_draft(change, "meeting", sources, language)
             out["new"].append(draft_id)
             out["count"] += 1
         return out
+
+    def _change_draft(self, change: dict, origin: str, sources: list[dict], language: str | None) -> str:
+        """A draft that withdraws or supersedes a saved requirement, for the PO to approve like any other."""
+        req = self.ctx.db.get_requirement(change["target"])
+        key = "change_withdraw" if change["action"] == "withdraw" else "change_supersede"
+        text = phrase(key, language, target=change["target"], by=change.get("by"), reason=change["reason"])
+        change = {"action": change["action"], "target": change["target"], "by": change.get("by"),
+                  "reason": change["reason"], "turns": list(change.get("turns") or [])}
+        requirement = {"title": text, "statement": text, "kind": "change", "topics": req["topics"],
+                       "turns": change["turns"], "reason": change["reason"], "change": change}
+        draft_id, _ = self._put(requirement, origin, sources)
+        return draft_id
+
+    def _withdraw_in_chat(self, wanted: list[dict], typed: str) -> list[str]:
+        """Withdrawals the Twin proposed in the chat, as drafts the PO approves.
+
+        Only a saved requirement that still holds, and only once: a pending withdrawal of it is not repeated."""
+        made = []
+        for item in wanted:
+            target = item["target"]
+            req = self.ctx.db.get_requirement(target)
+            if not req or req["status"] not in LIVE_STATUSES:
+                continue
+            if any(d["status"] == "pending" and (d["requirement"].get("change") or {}).get("target") == target for d in self.drafts):
+                continue
+            change = {"action": "withdraw", "target": target, "reason": item.get("reason") or typed[:200], "turns": []}
+            made.append(self._change_draft(change, "chat", [{"kind": "conversation", "ref": self.ctx.conversation_id}],
+                                           self.twin.language))
+        return made
+
+    def _saved_here(self) -> list[dict]:
+        """The drafts of this conversation the PO approved, and the requirement each became (for the Twin)."""
+        return [{"draft_id": d["draft_id"], "requirement": d["saved_as"], "statement": d["requirement"].get("statement")}
+                for d in self.drafts if d["status"] == "approved" and str(d.get("saved_as") or "").startswith("R")
+                and not d["requirement"].get("change")]
+
+    def _repeats_a_saved_requirement(self, statement: str) -> str | None:
+        """The saved requirement that still holds and says the same, if any."""
+        from .evaluation import similarity
+        return next((r["id"] for r in self.ctx.db.list_requirements(only_active=True)
+                     if similarity(statement, r["content"].get("statement") or "") >= 0.9), None)
 
     def _repeats_a_draft(self, statement: str) -> bool:
         from .evaluation import similarity
@@ -660,17 +724,25 @@ class Council:
             "links": result["links"],
             "under_review": result["under_review"],
         }
+        # Every topic is looked up in its other forms too (plataforma/plataformas). When some topic of the requirement
+        # already has an expert, those experts learn it and no other is created: every approval used to create one
+        # expert per topic the Twin listed, ten in one conversation about platforms (08/12/2026).
+        found: dict[str, Expert] = {}
         for topic in topics:
-            exp = Expert.load(self.ctx, slug(topic))
-            if not exp:
-                if self.ctx.mode == "in_meeting":
-                    _record(self.ctx, LEADER, REGISTRY, "pending", {"motive": "approved requirement in a topic without an expert", "topic": topic})
-                    continue
-                # A new expert reads the topic requirements when it is born, including this one.
-                Expert.create(self.ctx, topic, f"Business rules and requirements about {topic}.", created_by=SYSTEM,
-                              language=self.twin.language)
-                continue
+            exp = Expert.load(self.ctx, slug(topic)) or self.leader._same_topic(slug(topic), topic)
+            if exp and exp.id not in found:
+                found[exp.id] = exp
+        for exp in found.values():
             exp.update(trigger, f"{req['id']} v{req['current_version']} approved", self.twin.language)
+        if found or not topics:
+            return
+        topic = topics[0]
+        if self.ctx.mode == "in_meeting":
+            _record(self.ctx, LEADER, REGISTRY, "pending", {"motive": "approved requirement in a topic without an expert", "topic": topic})
+            return
+        # A new expert reads the topic requirements when it is born, including this one.
+        Expert.create(self.ctx, topic, f"Business rules and requirements about {topic}.", created_by=SYSTEM,
+                      language=self.twin.language)
 
 
 def feed_expert(ctx: Context, expert_id: str, document_name: str, text: str) -> int | None:

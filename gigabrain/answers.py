@@ -51,7 +51,7 @@ _REQUIREMENT = {
 
 SHAPES = {
     "twin": {"action": str, "message_to_po": str, "query": _Nullable({"question": str, "topics": [str]}), "requirements": [_REQUIREMENT],
-             "remove_drafts": [str]},
+             "remove_drafts": [str], "withdraw": [{"target": _Needed(str), "reason": str}]},
     "twin_draft": {"requirements": [_REQUIREMENT]},
     "twin_revise": {"requirement": _REQUIREMENT},
     "twin_epics": {"epics": [{"title": str, "description": str, "requirements": [str]}]},
