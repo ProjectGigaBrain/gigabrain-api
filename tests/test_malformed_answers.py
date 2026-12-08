@@ -65,6 +65,8 @@ def put(answer: dict, path: tuple, value) -> dict:
     return changed
 
 
+_ALL_ANSWERS: dict[str, set] | None = None  # computed once: it runs every flow in every mode
+
 VALIDATIONS = (ValidationSettings(judge=True),)
 if os.environ.get("GIGABRAIN_FULL_MATRIX"):
     VALIDATIONS += (False,)
@@ -142,7 +144,20 @@ class WrongShape(unittest.TestCase):
                 ctx.db.close()
 
     def all_answers(self) -> dict[str, set]:
-        """Which fields each role of the simulator answers, seen by running everything once."""
+        """Which fields each role of the simulator answers, seen by running everything once (once per test run)."""
+        global _ALL_ANSWERS
+        if _ALL_ANSWERS is None:
+            _ALL_ANSWERS = self._all_answers()
+        return _ALL_ANSWERS
+
+    def roles_used(self, flow) -> set[str]:
+        """The roles a flow calls: a bad field of a role the flow never calls changes nothing."""
+        provider = OneBadField()
+        for validation in VALIDATIONS:
+            flow(provider, validation)
+        return set(provider.seen)
+
+    def _all_answers(self) -> dict[str, set]:
         provider = OneBadField()
         for validation in (False, ValidationSettings(judge=True)):
             self.conversation(provider, validation)
@@ -159,7 +174,10 @@ class WrongShape(unittest.TestCase):
 
     def run_all(self, flow) -> list[str]:
         failures = []
+        used = self.roles_used(flow)
         for role, paths in sorted(self.all_answers().items()):
+            if role not in used:  # the same run as with no bad field: it only costs time (minutes on Windows)
+                continue
             for path in sorted(paths, key=str):
                 for value in BAD_VALUES:
                     for validation in VALIDATIONS:

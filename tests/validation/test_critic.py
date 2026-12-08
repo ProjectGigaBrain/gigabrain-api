@@ -38,6 +38,7 @@ from .flows import (
     TwinFixesProposal,
     TwinOverrules,
     TwinProposesTwoThenAsks,
+    TwinProposesTwoThenFixesOnlyOne,
     events,
     project,
     validation_trail,
@@ -138,6 +139,18 @@ class TestProposalGate(Flow):
         self.assertIn("Passed validation: P1", provider.notice)
         self.assertIn("never say that another requirement was changed", provider.notice)
         self.assertEqual([e["kind"] for e in events(council.ctx)][-3:], ["validation_report", "proposal", "draft_board"])
+
+    def test_what_passed_is_not_lost_when_the_twin_sends_back_only_what_it_fixed(self):
+        provider = TwinProposesTwoThenFixesOnlyOne()
+        council = self.council(provider=provider)
+        answer = self.propose(council)
+
+        self.assertEqual(answer["action"], "propose")
+        titles = [r["title"] for r in answer["requirements"]]
+        self.assertEqual(titles, [TwinProposesTwoThenFixesOnlyOne.PASSING_TITLE, "Email on declined payment"])
+        self.assertEqual(answer["requirements"][1]["statement"], "When the payment is declined, the system shall email the customer.")
+        self.assertEqual([d["status"] for d in council.drafts], ["pending", "pending"])
+        self.assertIn("Propose again the WHOLE proposal", provider.notice)
 
     def test_the_twin_is_not_told_what_stays_when_everything_failed_or_everything_passed(self):
         provider = TwinFixesProposal()

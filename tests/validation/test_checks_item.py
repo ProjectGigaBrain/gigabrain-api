@@ -539,6 +539,15 @@ class TestLinks(ItemCheckCase):
         art = artifact("R2", links=[LinkRef("duplicates", "R1")])
         self.assertEqual(self.severities(self.findings_for(art, other), "grounding.duplicate_claim"), [Severity.MAJOR])
 
+    def test_duplicate_claim_never_tells_to_keep_a_repetition_in_other_words(self):
+        # A real Twin read "keep it: it may be a new requirement" as proof and kept a repetition (08/12/2026).
+        other = artifact("R1", statement="When a payment is declined, the system shall email the finance team.")
+        art = artifact("R2", links=[LinkRef("duplicates", "R1")])
+        finding = next(f for f in self.findings_for(art, other) if f.check_id == "grounding.duplicate_claim")
+        self.assertIn("other words", finding.message)
+        self.assertIn("Compare the meaning", finding.suggestion)
+        self.assertNotIn("may be a new requirement", finding.suggestion)
+
 
 class TestUnderstandability(ItemCheckCase):
     def test_long_sentence(self):

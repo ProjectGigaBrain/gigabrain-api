@@ -88,6 +88,46 @@ def vague_terms(text: str) -> list[str]:
     return found
 
 
+#: NFR subtypes (PROMISE/PURE codes, ISO/IEC 25010 qualities).
+NFR_SUBTYPES = ("PE", "SE", "US", "LF", "A", "SA", "PO", "MN", "SC", "L", "FT", "OT")
+# What a model writes instead of the code, in English or Portuguese. A real run saved "usabilidade" (08/12/2026).
+_SUBTYPE_NAMES = {
+    "PE": ("performance", "desempenho", "performance efficiency", "eficiencia", "response time", "tempo de resposta"),
+    "SE": ("security", "seguranca", "privacy", "privacidade"),
+    "US": ("usability", "usabilidade", "accessibility", "acessibilidade"),
+    "LF": ("look and feel", "aparencia", "look & feel", "interface", "visual"),
+    "A": ("availability", "disponibilidade"),
+    "SA": ("safety", "seguranca fisica", "safety critical"),
+    "PO": ("portability", "portabilidade", "compatibility", "compatibilidade", "platform", "plataforma"),
+    "MN": ("maintainability", "manutenibilidade", "manutencao", "maintenance"),
+    "SC": ("scalability", "escalabilidade"),
+    "L": ("legal", "compliance", "conformidade", "regulatory", "regulatorio"),
+    "FT": ("fault tolerance", "tolerancia a falhas", "reliability", "confiabilidade", "recoverability"),
+    "OT": ("other", "outro", "outros", "operational", "operacional"),
+}
+
+
+def _plain(text: str) -> str:
+    import unicodedata
+    text = unicodedata.normalize("NFKD", str(text)).encode("ascii", "ignore").decode()
+    return " ".join(re.sub(r"[_\-]+", " ", text).lower().split())
+
+
+def subtype_code(value) -> str | None:
+    """The NFR subtype code for what a model wrote: a code ("PO"), a name ("portability", "usabilidade")
+    or nothing. Something it cannot place is "OT" (other), never a code that does not exist."""
+    if value in (None, ""):
+        return None
+    raw = str(value).strip()
+    if raw.upper() in NFR_SUBTYPES:
+        return raw.upper()
+    plain = _plain(raw)
+    for code, names in _SUBTYPE_NAMES.items():
+        if plain in names:
+            return code
+    return "OT"
+
+
 STORY_FIELDS = ("role", "goal", "benefit")
 CONSTRAINT_FIELDS = ("quality", "scope", "measure")
 
@@ -128,8 +168,7 @@ def normalize(raw: dict, defaults: dict | None = None) -> dict:
         if raw.get(key) not in (None, ""):
             req[key] = raw[key]
     req["class"] = "NFR" if str(req["class"]).upper() == "NFR" else "FR"
-    if req["class"] == "FR":
-        req["subtype"] = None
+    req["subtype"] = None if req["class"] == "FR" else subtype_code(req["subtype"])
     story = req["story"] if isinstance(req["story"], dict) else None
     constraint = req["constraint"] if isinstance(req["constraint"], dict) else None
     # An FR is told as a story; an NFR is a constraint card, never a story.

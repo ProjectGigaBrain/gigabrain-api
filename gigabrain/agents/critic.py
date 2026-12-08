@@ -73,6 +73,9 @@ FOR_THE_TWIN = (
     # version the PO never saw.
     "\nThe PO has not seen the returned version. Write \"message_to_po\" as your proposal to the "
     "PO, without mentioning this return or the corrections."
+    # A real run answered a returned proposal of three requirements with only the one it fixed, and the
+    # other two were lost while the message still announced three.
+    "\nPropose again the WHOLE proposal: every requirement of it, the ones that passed included, as they were."
 )
 
 # Told to the Twin when only part of its proposal passed. Without it the Twin asks the PO about the part that did not,
@@ -109,6 +112,34 @@ class ValidationSettings:
 def _fingerprint(artifacts: list[Artifact]) -> str:
     """Content of the artefacts, to tell whether an agent changed anything."""
     return Envelope(artifacts=artifacts).content_hash()
+
+
+def _same_requirement(a: dict, b: dict) -> bool:
+    key = lambda r: " ".join(str(r.get("statement") or "").lower().split())
+    if a.get("draft_id") and a.get("draft_id") == b.get("draft_id"):
+        return True
+    return (bool(key(a)) and key(a) == key(b)) or (bool(a.get("title")) and a.get("title") == b.get("title"))
+
+
+def _keep_untouched(before: list[dict], passed: list[int], after: list[dict]) -> list[dict]:
+    """The proposal after a return: what the Twin sent again, plus what passed and it left out.
+
+    Asked to fix part of a proposal, a model tends to answer with only the part it fixed. Taken as the
+    whole proposal, that silently drops the requirements that had passed. Each one that passed and is not
+    in the answer goes back to its place; what the Twin sent fills the other places, in its order.
+    """
+    if not passed or len(after) >= len(before):
+        return after
+    missing = {n for n in passed if not any(_same_requirement(before[n], r) for r in after)}
+    if not missing:
+        return after
+    queue, merged = list(after), []
+    for n, requirement in enumerate(before):
+        if n in missing:
+            merged.append(requirement)
+        elif queue:
+            merged.append(queue.pop(0))
+    return merged + queue
 
 
 def _one_line(stage: str, ids: list[str], report: ValidationReport) -> str:
@@ -249,6 +280,8 @@ class Critic(Agent):
                     else candidates[n].id for n in passed))
             self._return(twin.name, "proposal", report, rounds, feedback, returned=decision["requirements"])
             revised = rework({"from": "system", "notice": feedback})
+            if revised["action"] == "propose":
+                revised = {**revised, "requirements": _keep_untouched(decision["requirements"], passed, revised["requirements"])}
             latest[0] = revised
             if revised["action"] != "propose":
                 if revised["action"] != "ask" or not passed or len(passed) == len(candidates):

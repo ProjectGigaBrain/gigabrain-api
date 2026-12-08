@@ -57,6 +57,23 @@ QUALITY_ID = "quality"
 QUALITY_DESCRIPTION = "FR/NFR class and subtype (ISO/IEC 25010)"
 
 
+def _topic_key(topic: str) -> str:
+    """A topic without accents, separators and plural: "Plataformas", "plataforma" and "plataforma-s" are one."""
+    return " ".join(_singular(w) for w in slug(topic).split("-"))
+
+
+def _singular(word: str) -> str:
+    if word.endswith(("oes", "aes")):  # notificações, pães (accents already removed)
+        return word[:-3] + "ao"
+    if word.endswith("ies") and len(word) > 4:  # categories
+        return word[:-3] + "y"
+    if word.endswith(("sses", "xes", "zes", "ches", "shes")):  # addresses, boxes
+        return word[:-2]
+    if word.endswith(("ss", "us", "is")):  # address, status, analysis
+        return word
+    return word[:-1] if word.endswith("s") and len(word) > 2 else word
+
+
 class Leader(Agent):
     name = LEADER
 
@@ -146,9 +163,19 @@ class Leader(Agent):
         self.send(REGISTRY, "expert_created", {"expert_id": QUALITY_ID, "topic": QUALITY_ID, "description": QUALITY_DESCRIPTION})
         return Expert.create_fixed(self.ctx, QUALITY_ID, QUALITY_ID, QUALITY_DESCRIPTION, knowledge.NFR_TAXONOMY)
 
+    def _same_topic(self, id_: str, topic: str) -> Expert | None:
+        """An expert whose topic is this one in another form: singular or plural, with or without accents.
+
+        A real run created "plataforma" and "plataformas" in the same conversation (08/12/2026)."""
+        key = _topic_key(topic or id_)
+        for e in self.ctx.db.list_experts():
+            if e["id"] != QUALITY_ID and key in (_topic_key(e["id"]), _topic_key(e["topic"])):
+                return Expert.load(self.ctx, e["id"])
+        return None
+
     def _get_or_create(self, sub: dict, language: str | None = None) -> Expert | None:
         id_ = sub.get("expert_id") or slug(sub["topic"])
-        existing = Expert.load(self.ctx, id_)
+        existing = Expert.load(self.ctx, id_) or self._same_topic(id_, sub.get("topic") or id_)
         if existing:
             return existing
         if self.ctx.mode == "in_meeting":

@@ -147,6 +147,30 @@ class TwinProposesTwoThenAsks(SimulatedProvider):
         return answer
 
 
+class TwinProposesTwoThenFixesOnlyOne(SimulatedProvider):
+    """The Twin proposes two requirements, one that passes and one that does not, and answers the return with only
+    the one it fixed. A real run did this with three requirements and two of them were lost (08/12/2026)."""
+
+    PASSING_TITLE = "Notify the customer"
+
+    def _twin(self, messages):
+        last = _last(messages)
+        if last.get("from") == "system":
+            self.notice = last["notice"]
+            answer = super()._twin(messages[:-1])
+            fixed = _passable(copy.deepcopy(answer["requirements"][0]))
+            fixed["title"], fixed["statement"] = "Email on declined payment", "When the payment is declined, the system shall email the customer."
+            return {**answer, "requirements": [fixed]}
+        answer = super()._twin(messages)
+        if answer["action"] == "propose":
+            failing = answer["requirements"][0]
+            passing = _passable(copy.deepcopy(failing))
+            passing["title"] = self.PASSING_TITLE
+            failing["title"], failing["statement"] = "Email on declined payment", "The system shall email the customer about a declined payment."
+            answer["requirements"] = [passing, failing]
+        return answer
+
+
 class TwinAsksInstead(SimulatedProvider):
     """The Twin answers a returned proposal by asking the PO what it cannot know."""
 
