@@ -18,6 +18,7 @@ a declared origin instead of believing it.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 
 from .. import knowledge
@@ -496,20 +497,62 @@ def saved_drafts(db: Database, conversation_id: str | None) -> dict[str, str]:
             if d.get("status") == "approved" and d.get("draft_id") and d.get("saved_as")}
 
 
+#: The key of a record of a rejection, or of the restoring that undid it (hub/decisions.py):
+#: decision:<conversation>:<draft>:rev<n>:rejected-<k> (or restored-<k>), then @v<version> in the memory.
+_REJECTION_KEY = re.compile(r"^(decision:[^:]+:(D\d+):rev\d+):(rejected|restored)-\d+")
+_STATEMENT = re.compile(r"Statement:\s*(.+?)(?=\s+(?:Constraint:|Why\b)|$)", re.S)
+_REASON = re.compile(r'Why \(the PO said\):\s*"(.+?)(?:"|…|$)', re.S)
+
+
+def rejected_drafts(db: Database, conversation_id: str | None) -> list[dict]:
+    """What the PO rejected, so that a proposal does not bring it back unasked: [{draft_id, statement, reason, where}].
+
+    From the last board of this conversation (a draft rejected and not restored since), and from the records of
+    rejections the memory handed the experts in it (earlier conversations, with the hub). A rejection the memory
+    also shows restored is left out. The Twin is not told when the PO rejects a draft with the button, so it can
+    propose the same again in the same conversation.
+    """
+    found = [{"draft_id": d["draft_id"], "statement": d["requirement"].get("statement") or "", "reason": None,
+              "where": "in this conversation"}
+             for d in _last_board(db, conversation_id)
+             if d.get("status") == "rejected" and d.get("draft_id") and (d.get("requirement") or {}).get("statement")]
+    if not conversation_id:
+        return found
+    records = {str(r.get("ref")): r for content in _events(db, ("memory_recall",), conversation_id)
+               for r in content.get("records") or [] if is_decision_record(str(r.get("ref")), r.get("kind"))}
+    restored = {m.group(1) for ref in records if (m := _REJECTION_KEY.match(ref)) and m.group(3) == "restored"}
+    for ref, record in records.items():
+        key = _REJECTION_KEY.match(ref)
+        statement = _STATEMENT.search(record.get("text") or "")
+        if not key or key.group(3) != "rejected" or key.group(1) in restored or not statement:
+            continue
+        reason = _REASON.search(record.get("text") or "")
+        found.append({"draft_id": key.group(2), "statement": statement.group(1).strip(),
+                      "reason": reason.group(1).strip() if reason else None,
+                      "where": f"in an earlier conversation ({record.get('date') or '?'}, memory {ref})"})
+    return found
+
+
 class RepositoryTraceability:
     """TraceabilityProvider over the Requirements Repository (read only).
 
     `drafts` says which drafts of the conversation are pending (see `pending_drafts`): a draft is not in
-    the repository yet, but a link to it is a real relation, not a made-up id. It is not part of the port;
-    a check that wants it asks with `getattr(trace, "is_draft", None)`.
+    the repository yet, but a link to it is a real relation, not a made-up id. `rejected` says what the PO
+    rejected (see `rejected_drafts`). Neither is part of the port; a check that wants one asks with
+    `getattr(trace, "is_draft", None)` or `getattr(trace, "rejected_drafts", None)`.
     """
 
-    def __init__(self, db: Database, drafts: Callable[[], set[str]] | None = None) -> None:
+    def __init__(self, db: Database, drafts: Callable[[], set[str]] | None = None,
+                 rejected: Callable[[], list[dict]] | None = None) -> None:
         self.db = db
         self._drafts = drafts
+        self._rejected = rejected
 
     def is_draft(self, requirement_id: str) -> bool:
         return bool(self._drafts) and requirement_id in self._drafts()
+
+    def rejected_drafts(self) -> list[dict]:
+        return self._rejected() if self._rejected else []
 
     def knows(self, requirement_id: str) -> bool:
         return self.db.get_requirement(requirement_id) is not None

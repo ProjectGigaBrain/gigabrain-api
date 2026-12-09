@@ -48,6 +48,10 @@ class CheckConfig:
     min_statement_support: float = 0.30
     #: Minimum similarity for a "this repeats R3" claim to be believed.
     min_duplicate_claim_similarity: float = 0.30
+    #: Minimum similarity for a proposal to say the same as a draft the PO rejected. Measured on 08/12/2026 on
+    #: real DeepSeek requirements: 85% of rewrites of the same requirement, 0.38% of pairs of different
+    #: requirements of the same project (twins that differ in one key word).
+    min_rejected_similarity: float = 0.55
     require_evidence: bool = True
 
     # non-redundancy

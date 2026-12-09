@@ -357,6 +357,51 @@ def _artifact_in_run(ctx: CheckContext, target: str) -> Artifact | None:
     return next((a for a in ctx.envelope.artifacts if a.title and normalize(a.title) == key), None)
 
 
+def _numbers(text: str) -> set[str]:
+    return set(_DIGITS_RE.findall(normalize(text, keep_punct=True)))
+
+
+@item_check(
+    id="grounding.rejected_again",
+    dimension=Dimension.CORRECTNESS,
+    severity=Severity.MINOR,
+    description=(
+        "The requirement does not bring back, unasked, one the PO rejected: in this conversation, or in an "
+        "earlier one the memory recalled. A different number is a different requirement."
+    ),
+    weight=1.0,
+    requires="Looks at proposals of a conversation with the PO, when the Critic knows what the PO rejected.",
+)
+def rejected_again(artifact: Artifact, ctx: CheckContext) -> Iterable[Finding]:
+    """An alarm, not a proof: the PO may have changed their mind, and only the PO can say. Minor: alone it does not
+    fail the proposal, which reaches the PO "approved with remarks" with this finding in its report; if the proposal
+    goes back to the Twin for another reason, the finding goes with it.
+    The comparison and its threshold were measured on 08/12/2026 (see `min_rejected_similarity`)."""
+    rejected = getattr(ctx.trace, "rejected_drafts", None)
+    claim = (artifact.statement or "").strip()
+    if rejected is None or artifact.kind is not ArtifactKind.REQUIREMENT or not claim:
+        return
+    for draft in rejected():
+        score = jaccard(claim, draft["statement"], stopwords=STOPWORDS)
+        mine, theirs = _numbers(claim), _numbers(draft["statement"])
+        if score < ctx.config.min_rejected_similarity or (mine and theirs and mine != theirs):
+            continue
+        why = f' The PO said: "{draft["reason"][:200]}".' if draft.get("reason") else ""
+        yield Finding(
+            check_id="grounding.rejected_again",
+            dimension=Dimension.CORRECTNESS,
+            severity=Severity.MINOR,
+            level=Level.ITEM,
+            target_id=artifact.id,
+            locator="statement",
+            excerpt=draft["statement"][:160],
+            message=(f"The PO rejected {draft['draft_id']} {draft['where']}, and this says the same "
+                     f"(similarity {score:.0%}).{why}"),
+            suggestion="Ask the PO before proposing it again, saying what was rejected; do not present it as new.",
+        )
+        return
+
+
 @item_check(
     id="grounding.duplicate_claim",
     dimension=Dimension.CORRECTNESS,
