@@ -164,7 +164,8 @@ class Critic(Agent):
         self.judge = LLMJudge(self.call_llm, name=getattr(ctx.provider, "name", "llm")) if self.settings.judge else None
         self.engine = ValidationEngine(config=self.settings.config, policy=self.settings.policy,
                                        trace=host.RepositoryTraceability(
-                                           ctx.db, drafts=lambda: host.pending_drafts(ctx.db, ctx.conversation_id)),
+                                           ctx.db, drafts=lambda: host.pending_drafts(ctx.db, ctx.conversation_id),
+                                           rejected=lambda: host.rejected_drafts(ctx.db, ctx.conversation_id)),
                                        judge=self.judge)
 
     # ------------------------------------------------------------------ assessment
