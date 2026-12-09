@@ -141,19 +141,21 @@ class TestAmbiguity(ItemCheckCase):
                                    benefit="reviewing feels fast and easy"))
         self.assertNotIn("ambiguity.vague_terms", check_ids(self.findings_for(art)))
 
-    def test_etc_and_etcs_are_not_vague_for_the_critic(self):
-        # With the optional plural, "etc" matched "ETCS", a train control system (ertms, 17/11/2026).
-        for statement in ("The ETCS onboard unit shall brake the train.",
-                          "O sistema deve usar o ETCS nível 2.",
-                          "The system shall show files, folders, etc."):
+    def test_etcs_is_not_etc(self):
+        # With the optional plural, "etc" matched "ETCS", a train control system (ertms dataset)
+        for statement in ("The ETCS onboard unit shall brake the train.", "O sistema deve usar o ETCS nível 2."):
             art = artifact(statement=statement)
             self.assertNotIn("ambiguity.vague_terms", check_ids(self.findings_for(art)), statement)
 
-    def test_the_format_check_of_the_project_still_calls_etc_vague(self):
-        # Only the Critic stops; requirement_format matches the whole word, so ETCS was never vague there.
-        from gigabrain.requirement_format import vague_terms
-        self.assertEqual((vague_terms("The system shall show files, folders, etc."), vague_terms("The ETCS unit shall brake.")),
-                         (["etc"], []))
+    def test_etc_is_still_vague(self):
+        art = artifact(statement="The system shall show files, folders, etc.")
+        self.assertEqual(self.severities(self.findings_for(art), "ambiguity.vague_terms"), [Severity.MAJOR])
+
+    def test_etcs_in_the_source_is_not_the_po_saying_etc(self):
+        # "ETCS" in the turn counted as the PO saying "etc", so an "etc" the requirement added was only INFO
+        said = source(text="The ETCS onboard unit must show the speed and the distance to the driver.")
+        art = artifact(statement="The ETCS onboard unit shall show the speed, the distance, etc.")
+        self.assertEqual(self.severities(self.findings_for(art, sources=[said]), "ambiguity.vague_terms"), [Severity.MAJOR])
 
     def test_inflected_portuguese_term(self):
         # "intuitiva", feminine, has to be caught as much as "intuitivo".

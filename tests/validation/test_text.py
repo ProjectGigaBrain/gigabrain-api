@@ -66,6 +66,13 @@ class TestTermRegex(unittest.TestCase):
     def test_multi_word_term(self):
         self.assertTrue(find_terms("it needs a good experience", ["good experience"]))
 
+    def test_an_acronym_takes_no_plural(self):
+        # "etc" with an optional "s" matched "ETCS", a train control system (ertms dataset).
+        self.assertEqual(find_terms("The ETCS onboard unit shall brake the train.", ["etc"]), [])
+        self.assertTrue(find_terms("The system shall show files, folders, etc.", ["etc"]))
+        self.assertTrue(find_terms("The page shall list the reports.", ["report"]))  # a word in lower case keeps the plural
+        self.assertTrue(find_terms("O sistema deve ser RÁPIDO.", ["rápido"]))  # in capitals, without a plural, still a match
+
 
 class TestFindTerms(unittest.TestCase):
     def test_one_word_is_one_hit_even_when_two_terms_spell_it(self):
