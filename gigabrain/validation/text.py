@@ -115,10 +115,18 @@ def find_terms(text: str, terms: tuple[str, ...] | list[str]) -> list[tuple[str,
     if not hay:
         return []
     found = [(term, m.start(), m.end()) for term in terms for m in _cached_regex(term).finditer(hay)]
+    # Words written all in capitals are acronyms, and an acronym takes no plural
+    acronyms: set[str] | None = None  # looked for only when a hit may be a plural
     hits: list[tuple[str, str]] = []
     seen: set[str] = set()
     spans: set[tuple[int, int]] = set()
     for term, start, end in found:
+        word = hay[start:end]
+        if word.endswith("s") and not normalize(term).endswith("s"):
+            if acronyms is None:
+                acronyms = {normalize(w) for w in set(re.findall(r"\w+", text)) if len(w) > 1 and w.isalpha() and w.isupper()}
+            if word in acronyms:
+                continue
         if term in seen or (start, end) in spans:
             # The same words twice: "simples" is both the English "simple" with its plural and the
             # Portuguese "simples", and one word is one hit (16/11/2026).

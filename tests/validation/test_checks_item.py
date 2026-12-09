@@ -141,6 +141,22 @@ class TestAmbiguity(ItemCheckCase):
                                    benefit="reviewing feels fast and easy"))
         self.assertNotIn("ambiguity.vague_terms", check_ids(self.findings_for(art)))
 
+    def test_etcs_is_not_etc(self):
+        # With the optional plural, "etc" matched "ETCS", a train control system (ertms dataset)
+        for statement in ("The ETCS onboard unit shall brake the train.", "O sistema deve usar o ETCS nível 2."):
+            art = artifact(statement=statement)
+            self.assertNotIn("ambiguity.vague_terms", check_ids(self.findings_for(art)), statement)
+
+    def test_etc_is_still_vague(self):
+        art = artifact(statement="The system shall show files, folders, etc.")
+        self.assertEqual(self.severities(self.findings_for(art), "ambiguity.vague_terms"), [Severity.MAJOR])
+
+    def test_etcs_in_the_source_is_not_the_po_saying_etc(self):
+        # "ETCS" in the turn counted as the PO saying "etc", so an "etc" the requirement added was only INFO
+        said = source(text="The ETCS onboard unit must show the speed and the distance to the driver.")
+        art = artifact(statement="The ETCS onboard unit shall show the speed, the distance, etc.")
+        self.assertEqual(self.severities(self.findings_for(art, sources=[said]), "ambiguity.vague_terms"), [Severity.MAJOR])
+
     def test_inflected_portuguese_term(self):
         # "intuitiva", feminine, has to be caught as much as "intuitivo".
         art = user_story(story="Como moderador do fórum, quero uma fila intuitiva, para que eu erre menos.")
