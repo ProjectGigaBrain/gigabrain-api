@@ -226,6 +226,21 @@ def requirement_source(db: Database, requirement_id: str) -> SourceDocument | No
                           origin=f"{requirement_id} v{req['current_version']}")
 
 
+#: How the memory marks a record of a decision (hub/decisions.py: its `tipo`, and the start of every key).
+DECISION_KIND = "decisao"
+DECISION_KEY = "decision:"
+
+
+def is_decision_record(ref: str, kind: str | None = None) -> bool:
+    """A record of a decision the memory keeps, not a document someone wrote (hub/decisions.py).
+
+    GigaBrain writes it, copying the requirement or the draft it records, the rejected ones included. It is
+    context for the agents, never what someone said: as a source, a draft the PO rejected would vouch for the
+    same requirement proposed again, number and all.
+    """
+    return kind == DECISION_KIND or str(ref).startswith(DECISION_KEY)
+
+
 def _memory_source(ref: str, records: list[dict]) -> SourceDocument:
     first = records[0]
     return SourceDocument(id=f"memory:{ref}", text="\n".join(r.get("text") or "" for r in records), kind="memory",
@@ -233,17 +248,22 @@ def _memory_source(ref: str, records: list[dict]) -> SourceDocument:
 
 
 def memory_sources(db: Database, conversation_id: str) -> list[SourceDocument]:
-    """What the memory handed the experts in a conversation (documents and past decisions), read from the log."""
+    """The documents the memory handed the experts in a conversation, read from the log.
+
+    The records of past decisions it handed them too are left out (`is_decision_record`).
+    """
     found: dict[str, list[dict]] = {}
     for content in _events(db, ("memory_recall",), conversation_id):
         for record in content.get("records") or []:
-            found.setdefault(str(record.get("ref")), []).append(record)
+            if not is_decision_record(str(record.get("ref")), record.get("kind")):
+                found.setdefault(str(record.get("ref")), []).append(record)
     return [_memory_source(ref, records) for ref, records in found.items()]
 
 
 def memory_source(db: Database, ref: str) -> SourceDocument | None:
-    """One record of the memory a saved requirement cites, as the log of the project kept it."""
-    records = [r for content in _events(db, ("memory_recall",)) for r in content.get("records") or [] if str(r.get("ref")) == ref]
+    """One document of the memory a saved requirement cites, as the log of the project kept it."""
+    records = [r for content in _events(db, ("memory_recall",)) for r in content.get("records") or []
+               if str(r.get("ref")) == ref and not is_decision_record(ref, r.get("kind"))]
     return _memory_source(ref, records) if records else None
 
 
@@ -360,6 +380,8 @@ class RepositoryReader:
                 source = self._cached(kind, ref, expert_source)
                 evidence.append(EvidenceRef(source_id=f"expert:{ref}"))
             elif kind == "memory":
+                if is_decision_record(ref):
+                    continue  # kept in the requirement's sources as where it came from, but not what someone said
                 source = self._cached(kind, ref, memory_source)
                 evidence.append(EvidenceRef(source_id=f"memory:{ref}"))
             else:
