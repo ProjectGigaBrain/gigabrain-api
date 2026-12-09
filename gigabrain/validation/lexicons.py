@@ -11,7 +11,7 @@ choice and not a natural fact:
   ("appropriate", "user-friendly").
 - VAGUE_TERMS_HOST is the list of gigabrain/requirement_format.py, imported and
   not copied: whatever the format check of the project calls vague, validation
-  calls vague too.
+  calls vague too, except the terms in NOT_VAGUE_FOR_THE_CRITIC.
 - The rest is our extension, by direct analogy. It lives in its own constants so
   that the ablation in the experiment can switch each origin on and off.
 
@@ -44,8 +44,15 @@ VAGUE_TERMS_SEED: tuple[str, ...] = (
     "funcionar bem",  # (T) first prototype: "deve funcionar bem" was its counter-example
 )
 
-#: The list the project's format check already uses.
-VAGUE_TERMS_HOST: tuple[str, ...] = tuple(_HOST_VAGUE_TERMS)
+#: Terms of the project's list that the Critic does not call vague. "etc": the Critic finds a term with
+#: an optional plural, so "etc" also matched "ETCS", a train control system. In ertms (17/11/2026) that
+#: was 57 of the 92 returns to the Twin, and ETCS is also in eirene-fun-7-2. Decided on 09/12/2026: the
+#: Critic does not call "etc" vague at all. The project's format check (requirement_format.vague_terms)
+#: keeps it, matching the whole word only.
+NOT_VAGUE_FOR_THE_CRITIC: frozenset[str] = frozenset({"etc"})
+
+#: The list the project's format check already uses, less NOT_VAGUE_FOR_THE_CRITIC.
+VAGUE_TERMS_HOST: tuple[str, ...] = tuple(t for t in _HOST_VAGUE_TERMS if t not in NOT_VAGUE_FOR_THE_CRITIC)
 
 #: Our extension, by analogy with the ones above.
 VAGUE_TERMS_EXTENDED: tuple[str, ...] = (
