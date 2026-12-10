@@ -76,6 +76,7 @@ class ValidationEngine:
         *,
         focus: set[str] | frozenset[str] | list[str] | None = None,
         document_level: bool = True,
+        not_yet: dict[str, str] | None = None,
     ) -> ValidationReport:
         """Validate the envelope.
 
@@ -83,9 +84,12 @@ class ValidationEngine:
         being context (a candidate against the saved repository). `document_level`
         False gives the five item scores only, which is what the gate of a single
         agent needs; True adds the five document scores, "everything together".
+        `not_yet` maps checks that do not apply at this point of the flow to the
+        reason; they are skipped, and the report says why.
         """
         focus_ids = frozenset(focus or ())
-        ctx = CheckContext(envelope=envelope, config=self.config, trace=self.trace, focus=focus_ids)
+        ctx = CheckContext(envelope=envelope, config=self.config, trace=self.trace, focus=focus_ids,
+                           not_yet=dict(not_yet or {}))
 
         report = ValidationReport(
             run_id=envelope.run_id or f"run-{uuid.uuid4().hex[:12]}",
@@ -145,13 +149,16 @@ class ValidationEngine:
     def _skip_reason(self, check, ctx: CheckContext) -> str | None:
         """Why this check must not run, or None if it must.
 
-        Two possible reasons: it was switched off in the configuration
-        (ablation), or the run does not carry the material it depends on. The
-        second one is what keeps the report honest: the check says it could not
-        look, instead of failing the artefact for missing material.
+        Three possible reasons: it was switched off in the configuration
+        (ablation), the caller says it does not apply yet at this point of the
+        flow (`not_yet`), or the run does not carry the material it depends on.
+        The last two are what keep the report honest: the check says it did not
+        look, instead of failing the artefact for something it cannot have yet.
         """
         if not self._enabled(check.id):
             return SWITCHED_OFF
+        if check.id in ctx.not_yet:
+            return ctx.not_yet[check.id]
         if check.applies is not None:
             return check.applies(ctx)
         return None

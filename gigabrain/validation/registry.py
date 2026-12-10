@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import itertools
 from dataclasses import dataclass, field
-from typing import Callable, Iterable, Iterator, Protocol
+from typing import Callable, Iterable, Iterator, Mapping, Protocol
 
 from .model import Artifact, Dimension, Envelope, Finding, Level, Severity
 from .ports import NullTraceabilityProvider, TraceabilityProvider
@@ -92,12 +92,16 @@ class CheckContext:
     context: one candidate checked against the saved repository, for instance.
     Item checks then run only on the focus, and the pairwise document checks
     only on pairs that involve it. Empty means every artefact.
+
+    `not_yet` names checks that do not apply at this point of the flow, each with
+    the reason, which goes to the report as the reason it was skipped.
     """
 
     envelope: Envelope
     config: CheckConfig
     trace: TraceabilityProvider = field(default_factory=NullTraceabilityProvider)
     focus: frozenset[str] = frozenset()
+    not_yet: Mapping[str, str] = field(default_factory=dict)
 
     def glossary_terms(self) -> list[str]:
         return [g.term for g in self.envelope.glossary]

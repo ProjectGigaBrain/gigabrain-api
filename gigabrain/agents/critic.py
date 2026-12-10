@@ -66,6 +66,10 @@ STAGES = {
 #: Checks about what an expert claims of a draft (a link, a repetition), not about the draft itself.
 CLAIM_CHECKS = ("grounding.links_resolvable", "grounding.duplicate_claim")
 
+#: The card of a requirement's class, and why it is not asked for before the vote of a reclassified draft.
+CARD_CHECKS = ("structure.constraint_card", "structure.story_format")
+CARD_AT_THE_VOTE = "reclassified by the council: the card of the new class is written in the Twin's vote (twin.card)"
+
 FOR_THE_TWIN = (
     "\n\nIf a point needs information only the PO has (a number, a limit, who the user is), "
     "ask the PO instead of inventing it."
@@ -183,17 +187,18 @@ class Critic(Agent):
         return host.repository_envelope(self.ctx.db, with_sources=False, exclude=replaced).artifacts
 
     def assess(self, candidates: list[Artifact], sources: list, *, stage: str, recipient: str,
-               round_: int = 0, together: bool = False) -> ValidationReport:
+               round_: int = 0, together: bool = False, not_yet: dict[str, str] | None = None) -> ValidationReport:
         """Score the candidates and tell the agent that produced them.
 
         `together` False: the five item competencies of each candidate.
         `together` True: the same, plus the five document competencies of the
         candidates taken with the repository.
+        `not_yet`: checks that do not apply yet at this stage, with the reason (see _card_not_due).
         """
         ids = [c.id for c in candidates]
         needs_context = together or any(c.links for c in candidates)
         envelope = Envelope(artifacts=candidates + (self._context(candidates) if needs_context else []), sources=list(sources))
-        report = self.engine.validate(envelope, focus=set(ids), document_level=together)
+        report = self.engine.validate(envelope, focus=set(ids), document_level=together, not_yet=not_yet)
         self.send(recipient, "validation_report", host.report_content(
             report, stage=stage, summary=_one_line(stage, ids, report), full=self.settings.full_reports,
             round=round_, artefacts=ids))
@@ -387,6 +392,18 @@ class Critic(Agent):
         return {**latest[0], "validation": self._item_summary(report, candidate.id, findings=False, rounds=rounds, unchanged=unchanged)}
 
     @staticmethod
+    def _card_not_due(draft: dict, recommendation: dict | None) -> dict[str, str] | None:
+        """The card checks that do not apply yet: before the vote, to a draft the council reclassifies.
+
+        The card of the new class (constraint card for an NFR, story for an FR) is written in the vote
+        (twin.decide -> twin.card), so before it a reclassified draft cannot have one.
+        """
+        new = str((recommendation or {}).get("class") or "").upper()
+        if new and new != str(draft.get("class") or "").upper():
+            return {check: CARD_AT_THE_VOTE for check in CARD_CHECKS}
+        return None
+
+    @staticmethod
     def _changes_the_artefact(recommendation: dict) -> bool:
         return recommendation["action"] == "fix" or bool(recommendation.get("links")) or bool(recommendation.get("duplicate_of"))
 
@@ -429,7 +446,8 @@ class Critic(Agent):
         while True:
             recommendation = latest[0]
             candidate = self._draft_artifact(draft, recommendation)
-            report = self.assess([candidate], sources, stage="recommendation", recipient=LEADER, round_=rounds)
+            report = self.assess([candidate], sources, stage="recommendation", recipient=LEADER, round_=rounds,
+                                 not_yet=self._card_not_due(draft, recommendation))
             blame = self._blame(report, already_failed)
             if not blame or rounds >= self._rounds():
                 break
@@ -471,7 +489,8 @@ class Critic(Agent):
         """
         try:
             candidate = self._draft_artifact(draft, recommendation, final)
-            report = self.assess([candidate], self._turn_sources(project), stage="consolidated", recipient=TWIN, together=True)
+            report = self.assess([candidate], self._turn_sources(project), stage="consolidated", recipient=TWIN, together=True,
+                                 not_yet=None if final else self._card_not_due(draft, recommendation))
             rounds = (draft.get("validation") or {}).get("rounds", 0) + ((recommendation or {}).get("validation") or {}).get("rounds", 0)
             return {**self._item_summary(report, candidate.id, rounds=rounds),
                     "passed": report.passed, "verdict": report.verdict.value,
@@ -482,9 +501,14 @@ class Critic(Agent):
             return None
 
     def for_saving(self, draft: dict, recommendation: dict | None, final: dict, project: dict, guidance: dict | None) -> dict | None:
-        """The assessment of the requirement as it will be saved (the one decided, if the Twin changed it)."""
+        """The assessment of the requirement as it will be saved (the one decided, if the Twin changed it).
+
+        The report before the vote stands for it only if it assessed the same requirement with every check: when it
+        skipped the card of a reclassification (_card_not_due), the card the vote made, or its absence, is assessed here.
+        """
         try:
-            if guidance and guidance.get("fingerprint") == _fingerprint([self._draft_artifact(draft, recommendation, final)]):
+            same = guidance and guidance.get("fingerprint") == _fingerprint([self._draft_artifact(draft, recommendation, final)])
+            if same and not self._card_not_due(draft, recommendation):
                 return guidance
         except Exception as exc:
             self._failed("consolidated", exc)
