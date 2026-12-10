@@ -345,6 +345,10 @@ class Critic(Agent):
             if change.get("class") == "FR":
                 content["subtype"] = None
             links = list(change.get("links") or [])
+        if final:  # the card the vote made for a reclassified requirement, as meeting._save keeps it
+            for key in ("story", "constraint"):
+                if key in final:
+                    content[key] = final[key]
         if recommendation and recommendation.get("duplicate_of") and not final:
             links.append({"kind": "duplicates", "target": recommendation["duplicate_of"]})
         evidence = [EvidenceRef(source_id=t) for t in draft.get("turns") or []]
