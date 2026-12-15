@@ -354,6 +354,9 @@ class Critic(Agent):
             for key in ("story", "constraint"):
                 if key in final:
                     content[key] = final[key]
+        # Only the card of its class, as requirement_format.normalize saves it: an NFR has no story and an FR no
+        # constraint card. A reclassified draft carries the card of its old class until the vote writes the new one.
+        content["story" if str(content.get("class") or "").upper() == "NFR" else "constraint"] = None
         if recommendation and recommendation.get("duplicate_of") and not final:
             links.append({"kind": "duplicates", "target": recommendation["duplicate_of"]})
         evidence = [EvidenceRef(source_id=t) for t in draft.get("turns") or []]

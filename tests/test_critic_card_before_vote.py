@@ -8,10 +8,12 @@ sent a recommendation back to the council for a missing constraint card, and the
 
 from __future__ import annotations
 
+import json
 import os
 import tempfile
 import unittest
 
+from gigabrain.agents.critic import ValidationSettings
 from gigabrain.agents.twin import DigitalTwin
 from gigabrain.council import Council, open_context
 from gigabrain.providers import SimulatedProvider
@@ -30,6 +32,9 @@ TO_NFR = {"action": "fix", "statement": DRAFT["statement"], "class": "NFR", "sub
 CARD = {"quality": "usabilidade", "scope": "o sistema nas TVs do balcão", "measure": "layout legível numa TV de 32 polegadas"}
 NFR_DRAFT = {**DRAFT, "class": "NFR", "subtype": "US", "story": None, "constraint": CARD}
 TO_FR = {"action": "fix", "statement": DRAFT["statement"], "class": "FR", "subtype": None, "links": []}
+# The same FR with a generic role in its story, and a recommendation that rewrites it and keeps it an FR.
+USER_DRAFT = {**DRAFT, "story": {**DRAFT["story"], "role": "usuário"}}
+STAYS_FR = {**TO_FR, "statement": "O sistema deve ajustar o layout à tela das TVs do balcão."}
 
 
 class Leader:
@@ -41,6 +46,16 @@ class Leader:
     def consult_draft(self, draft, utterances, language="en", feedback=None):
         self.returns.append(feedback)
         return self.answer
+
+
+class RecordsWhatTheJudgeReads(SimulatedProvider):
+    def __init__(self):
+        super().__init__()
+        self.stories = []
+
+    def _critic_judge(self, messages):
+        self.stories.append(json.loads(messages[-1]["content"])["requirement"]["story"])
+        return super()._critic_judge(messages)
 
 
 class QualityCallsItAnNfr(GivesNoCard):
@@ -117,6 +132,30 @@ class TestCardBeforeTheVote(unittest.TestCase):
         self.assertEqual((requirement["class"], requirement["constraint"]), ("NFR", None))
         recorded = next(r for r in reports if r.run_id == requirement["validation"]["report_id"])
         self.assertIn("structure.constraint_card", [f.check_id for f in recorded.all_findings()])
+
+    # Review of 15/12/2026: a draft the council turns into an NFR kept its FR story in what the Critic assessed,
+    # though the NFR is saved without it (requirement_format.normalize). The checks of the story still read it.
+
+    def test_a_draft_turned_into_an_nfr_is_not_assessed_on_its_old_story(self):
+        _, critic = self.critic()
+        reports = self.reports_of(critic)
+        critic.guide(USER_DRAFT, STAYS_FR, PROJECT)  # an FR: its story is what the check reads
+        self.assertIn("ambiguity.generic_persona", [f.check_id for f in reports[-1].all_findings()])
+        critic.guide(USER_DRAFT, TO_NFR, PROJECT)
+        self.assertNotIn("ambiguity.generic_persona", [f.check_id for f in reports[-1].all_findings()])
+
+    def test_the_judge_does_not_read_the_old_story_of_a_draft_turned_into_an_nfr(self):
+        provider = RecordsWhatTheJudgeReads()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        ctx = open_context(os.path.join(tmp.name, "data"), provider, validation=ValidationSettings(judge=True))
+        self.addCleanup(ctx.db.close)
+        ctx.critic.guide(USER_DRAFT, STAYS_FR, PROJECT)
+        self.assertIn("usuário", provider.stories[-1])  # an FR: the judge reads its story
+        provider.stories.clear()
+        ctx.critic.guide(USER_DRAFT, TO_NFR, PROJECT)
+        self.assertTrue(provider.stories)
+        self.assertEqual(set(provider.stories), {""})
 
     def test_the_report_says_why_the_check_did_not_run(self):
         nfr = host.artifact_from_requirement({**NFR_DRAFT, "constraint": None}, "D1")
