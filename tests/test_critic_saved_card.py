@@ -14,6 +14,7 @@ import unittest
 
 from gigabrain.agents.twin import DigitalTwin
 from gigabrain.council import open_context
+from gigabrain.providers import SimulatedProvider
 from tests.test_vote_fixes import DRAFT, UTTERANCES, GivesNoCard, ReclassifiesAsUsability
 
 PROJECT = {"id": "p1", "language": "pt", "turns": [{"id": "T4", "speaker": "Client", "text": UTTERANCES["T4"]}]}
@@ -43,6 +44,18 @@ class TestSaveGateSeesTheCard(unittest.TestCase):
         final, check = self.saving_check(GivesNoCard())
         self.assertNotIn("constraint", final)
         self.assertEqual([f["severity"] for f in self.card_findings(check)], ["major"])
+
+    def test_the_report_before_the_vote_stands_when_nothing_changed(self):
+        # Review of 15/12/2026: with no reclassification and a vote that changed nothing, what is saved is what was
+        # assessed before the vote, so that report stands for it: no new assessment, nor a new call to the judge.
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        ctx = open_context(os.path.join(tmp.name, "data"), SimulatedProvider())
+        self.addCleanup(ctx.db.close)
+        keep = {"action": "keep", "links": []}
+        guidance = ctx.critic.guide(DRAFT, keep, PROJECT)
+        final = {"save": True, "statement": DRAFT["statement"], "class": DRAFT["class"], "subtype": DRAFT["subtype"], "links": []}
+        self.assertIs(ctx.critic.for_saving(DRAFT, keep, final, PROJECT, guidance), guidance)
 
 
 if __name__ == "__main__":

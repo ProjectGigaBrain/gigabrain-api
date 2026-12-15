@@ -44,6 +44,7 @@ from ..validation import (
     EvidenceRef,
     Finding,
     Policy,
+    RequirementType,
     Severity,
     ValidationEngine,
     ValidationReport,
@@ -51,6 +52,7 @@ from ..validation import (
     to_agent_feedback,
     to_summary,
 )
+from ..validation.envelope import EnvelopeError, as_req_type
 from ..validation.judge import LLMJudge
 from ..validation.policy import DEFAULT_POLICY
 from .base import Agent
@@ -111,6 +113,15 @@ class ValidationSettings:
     judge: bool = False
     policy: Policy = DEFAULT_POLICY
     config: CheckConfig = field(default_factory=CheckConfig)
+
+
+def _is_nfr(value) -> bool:
+    """Whether the checks read this class as an NFR: the same reading as the artefact (envelope.as_req_type),
+    which takes NF, NON_FUNCTIONAL and NONFUNCTIONAL as well."""
+    try:
+        return as_req_type(value) is RequirementType.NON_FUNCTIONAL
+    except (EnvelopeError, TypeError):
+        return False
 
 
 def _fingerprint(artifacts: list[Artifact]) -> str:
@@ -356,7 +367,7 @@ class Critic(Agent):
                     content[key] = final[key]
         # Only the card of its class, as requirement_format.normalize saves it: an NFR has no story and an FR no
         # constraint card. A reclassified draft carries the card of its old class until the vote writes the new one.
-        content["story" if str(content.get("class") or "").upper() == "NFR" else "constraint"] = None
+        content["story" if _is_nfr(content.get("class")) else "constraint"] = None
         if recommendation and recommendation.get("duplicate_of") and not final:
             links.append({"kind": "duplicates", "target": recommendation["duplicate_of"]})
         evidence = [EvidenceRef(source_id=t) for t in draft.get("turns") or []]
@@ -401,8 +412,8 @@ class Critic(Agent):
         The card of the new class (constraint card for an NFR, story for an FR) is written in the vote
         (twin.decide -> twin.card), so before it a reclassified draft cannot have one.
         """
-        new = str((recommendation or {}).get("class") or "").upper()
-        if new and new != str(draft.get("class") or "").upper():
+        new = (recommendation or {}).get("class")
+        if new and _is_nfr(new) != _is_nfr(draft.get("class")):
             return {check: CARD_AT_THE_VOTE for check in CARD_CHECKS}
         return None
 

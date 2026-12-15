@@ -133,6 +133,21 @@ class TestCardBeforeTheVote(unittest.TestCase):
         recorded = next(r for r in reports if r.run_id == requirement["validation"]["report_id"])
         self.assertIn("structure.constraint_card", [f.check_id for f in recorded.all_findings()])
 
+    def test_a_repetition_in_a_later_part_of_the_meeting_is_not_assessed_again(self):
+        # Review of 15/12/2026: the chat ran the save gate before dropping a draft said again in a later part, so a
+        # reclassified repetition cost a new assessment (and a call to the judge, when on) for nothing.
+        ctx, critic = self.critic(QualityCallsItAnNfr())
+        saving, for_saving = [], critic.for_saving
+        critic.for_saving = lambda *a, **k: saving.append(a[2]) or for_saving(*a, **k)
+        council = Council(ctx)
+        council.start()
+        meeting = "Cliente: O sistema deve enviar um e-mail ao cliente quando o pedido for aprovado."
+        council.hear_meeting(meeting)
+        self.assertEqual(len(saving), 1)
+        answer = council.hear_meeting(meeting)
+        self.assertEqual((answer["new"], answer["discarded"]), ([], 1))
+        self.assertEqual(len(saving), 1)
+
     # Review of 15/12/2026: a draft the council turns into an NFR kept its FR story in what the Critic assessed,
     # though the NFR is saved without it (requirement_format.normalize). The checks of the story still read it.
 
@@ -156,6 +171,21 @@ class TestCardBeforeTheVote(unittest.TestCase):
         ctx.critic.guide(USER_DRAFT, TO_NFR, PROJECT)
         self.assertTrue(provider.stories)
         self.assertEqual(set(provider.stories), {""})
+
+    # Review of 15/12/2026: the class is read as the checks read it (envelope.as_req_type), so "NF" is an NFR too.
+    # It reaches the Critic as it is only with the quality expert off (--no-quality).
+
+    def test_a_draft_the_council_calls_nf_is_not_assessed_on_its_old_story(self):
+        _, critic = self.critic()
+        reports = self.reports_of(critic)
+        critic.guide(USER_DRAFT, {**TO_NFR, "class": "NF"}, PROJECT)
+        self.assertNotIn("ambiguity.generic_persona", [f.check_id for f in reports[-1].all_findings()])
+
+    def test_an_nfr_the_council_calls_nf_is_still_asked_for_its_card(self):
+        _, critic = self.critic()
+        without_card = {**NFR_DRAFT, "constraint": None}
+        rewrite = {**TO_NFR, "class": "NF", "statement": "O sistema deve ser legível em TVs de 32 polegadas."}
+        self.assertIn("structure.constraint_card", checks(critic.guide(without_card, rewrite, PROJECT)))
 
     def test_the_report_says_why_the_check_did_not_run(self):
         nfr = host.artifact_from_requirement({**NFR_DRAFT, "constraint": None}, "D1")
