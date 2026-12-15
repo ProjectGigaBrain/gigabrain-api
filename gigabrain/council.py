@@ -379,9 +379,13 @@ class Council:
                                                                **{k: final[k] for k in ("story", "constraint") if k in final}}),
                                "topics": [draft["topic"]], "turns": draft["turns"], "links": final.get("links") or [],
                                "reason": final.get("motive") or "drafted from the meeting"}
-                if guidance:
-                    requirement["validation"] = {k: guidance.get(k) for k in ("report_id", "verdict", "passed", "score", "scores",
-                                                                              "failed_dimensions") if k in guidance}
+                # The PO approves the requirement as the vote left it, so it carries the assessment of that requirement,
+                # as in the batch meeting: the report before the vote stands for it only when the vote changed nothing
+                # and no check was left for the vote (the card of a reclassified draft).
+                check = critic.for_saving(draft, recommendation, final, project, guidance) if critic else None
+                if check:
+                    requirement["validation"] = {k: check.get(k) for k in ("report_id", "verdict", "passed", "score", "scores",
+                                                                           "failed_dimensions") if k in check}
                 sources = [{"kind": "turn", "ref": t, "meeting": part} for t in draft["turns"]]
                 if recommendation.get("expert_id"):
                     sources.append({"kind": "expert", "ref": recommendation["expert_id"],

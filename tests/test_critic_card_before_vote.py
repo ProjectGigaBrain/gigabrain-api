@@ -13,7 +13,7 @@ import tempfile
 import unittest
 
 from gigabrain.agents.twin import DigitalTwin
-from gigabrain.council import open_context
+from gigabrain.council import Council, open_context
 from gigabrain.providers import SimulatedProvider
 from gigabrain.validation import Envelope, ValidationEngine, host
 from tests.test_vote_fixes import DRAFT as VOTE_DRAFT
@@ -41,6 +41,13 @@ class Leader:
     def consult_draft(self, draft, utterances, language="en", feedback=None):
         self.returns.append(feedback)
         return self.answer
+
+
+class QualityCallsItAnNfr(GivesNoCard):
+    """The quality expert turns the FR draft into an NFR, and the vote follows it without a usable card."""
+
+    def _expert_quality(self, messages):
+        return {"class": "NFR", "subtype": "US", "motive": "it is about how the system is used"}
 
 
 def checks(report: dict | None) -> list[str]:
@@ -97,6 +104,19 @@ class TestCardBeforeTheVote(unittest.TestCase):
         self.assertNotIn("constraint", final)
         check = critic.for_saving(DRAFT, TO_NFR, final, PROJECT, guidance)
         self.assertIn("structure.constraint_card", checks(check))
+
+    def test_a_meeting_in_the_chat_records_the_assessment_of_what_the_vote_saved(self):
+        # Review of 15/12/2026: the meeting pasted in the chat recorded the report before the vote, which skips the
+        # card of a reclassified draft, as the validation the PO approves. The vote wrote no card and nothing said so.
+        ctx, critic = self.critic(QualityCallsItAnNfr())
+        reports = self.reports_of(critic)
+        council = Council(ctx)
+        council.start()
+        answer = council.hear_meeting("Cliente: O sistema deve enviar um e-mail ao cliente quando o pedido for aprovado.")
+        requirement = answer["requirements"][0]
+        self.assertEqual((requirement["class"], requirement["constraint"]), ("NFR", None))
+        recorded = next(r for r in reports if r.run_id == requirement["validation"]["report_id"])
+        self.assertIn("structure.constraint_card", [f.check_id for f in recorded.all_findings()])
 
     def test_the_report_says_why_the_check_did_not_run(self):
         nfr = host.artifact_from_requirement({**NFR_DRAFT, "constraint": None}, "D1")
